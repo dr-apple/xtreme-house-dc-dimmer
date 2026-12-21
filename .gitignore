@@ -1,0 +1,5 @@
+# Lokale Zugangsdaten (WLAN/MQTT) - niemals committen
+src/secrets.h
+# Build-Ausgaben
+.pio/
+.vscode/
