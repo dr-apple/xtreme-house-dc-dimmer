@@ -20,16 +20,12 @@ static const uint8_t SCL_PIN = D1;          // GPIO5
 
 // ---------- Kanäle ----------
 static const uint8_t CHANNELS = 16;
-// Namen wie im bisherigen ESPHome-Dimmer, damit die Entitäten beim Umzug passen.
+// Testnamen: bewusst anders als der ESPHome-Dimmer, damit keine Entitäten kollidieren.
 static const char* const CHANNEL_NAMES[CHANNELS] = {
-  "Schlafzimmer Licht 2", "Schlafzimmer Licht 1",
-  "Wohnzimmer Licht 1",   "Wohnzimmer Licht 2",
-  "Wohnzimmer Licht 3",   "Wohnzimmer Licht 4",
-  "Küche Licht 2",        "Küche Licht 1",
-  "Flur Licht 2",         "Flur Licht 1",
-  "Kanal 10 (frei)",      "Kinderzimmer Licht 1",
-  "Kinderzimmer Licht 2", "Badezimmer Licht 1",
-  "Badezimmer Licht 2",   "Kanal 15 (frei)",
+  "Testlampe 1", "Testlampe 2", "Testlampe 3", "Testlampe 4",
+  "Testlampe 5", "Testlampe 6", "Testlampe 7", "Testlampe 8",
+  "Testlampe 9", "Testlampe 10", "Testlampe 11", "Testlampe 12",
+  "Testlampe 13", "Testlampe 14", "Testlampe 15", "Testlampe 16",
 };
 
 // ---------- Fading ----------
@@ -155,6 +151,7 @@ static void publishDiscovery(uint8_t ch) {
   doc["schema"] = "json";
   doc["brightness"] = true;
   doc["brightness_scale"] = 255;
+  doc["suggested_area"] = "Labor";
 
   char buf[96];
   topicFor(buf, sizeof(buf), ch, "set");
@@ -166,7 +163,7 @@ static void publishDiscovery(uint8_t ch) {
 
   JsonObject dev = doc.createNestedObject("device");
   dev["identifiers"][0] = uid;
-  dev["name"] = "12V-Dimmer";
+  dev["name"] = "Testdimmer";
   dev["manufacturer"] = "xtreme house";
   dev["model"] = "16-Kanal-Dimmer (D1 mini)";
 
@@ -266,6 +263,13 @@ void setup() {
 }
 
 void loop() {
+  static unsigned long lastReport = 0;
+  if (millis() - lastReport >= 5000) {
+    lastReport = millis();
+    Serial.printf("wifi=%d ip=%s rssi=%d mqtt=%d uid=%s\n",
+                  (int)WiFi.status(), WiFi.localIP().toString().c_str(),
+                  (int)WiFi.RSSI(), mqtt.state(), uid);
+  }
   if (WiFi.status() == WL_CONNECTED && !mqtt.connected()) {
     static unsigned long lastTry = 0;
     if (millis() - lastTry > 5000) {
