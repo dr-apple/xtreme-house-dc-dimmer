@@ -1,4 +1,4 @@
-// xtreme house 12-V-Dimmer (Wemos D1 mini / ESP8266 + PCA9685)
+// xtreme house DC-Dimmer (Wemos D1 mini / ESP8266 + PCA9685)
 // 16 PWM-Kanäle, Fading in der Firmware, Home-Assistant-Discovery über MQTT,
 // Weboberfläche mit Einstellungen, Passwortschutz, Export/Import und Updates (xtreme-house-core).
 //
@@ -37,9 +37,9 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.0"
-#define UPD_REPO "dr-apple/xtreme-house-12v-dimmer"
-#define FW_USER_AGENT "xh12v-dimmer-firmware"
+#define FW_VERSION "0.2.1"
+#define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
+#define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
 #include <device_button.h>
 
@@ -99,7 +99,7 @@ static void setDefaults() {
   cfg.mqttPort = SEED_MQTT_PORT;
   copyStr(cfg.mqttUser, sizeof(cfg.mqttUser), SEED_MQTT_USER);
   copyStr(cfg.mqttPass, sizeof(cfg.mqttPass), SEED_MQTT_PASS);
-  copyStr(cfg.name, sizeof(cfg.name), "12V-Dimmer");
+  copyStr(cfg.name, sizeof(cfg.name), "DC-Dimmer");
   cfg.transMs = 1500;
   cfg.restore = 0;
   cfg.res = 2;
@@ -245,7 +245,7 @@ static void fadeTick() {
 
 // ---------- MQTT ----------
 static void topicFor(char *buf, size_t len, uint8_t ch, const char *suffix) {
-  snprintf(buf, len, "xh12v/%s/ch%02u/%s", uid, ch + 1, suffix);
+  snprintf(buf, len, "xhdc/%s/ch%02u/%s", uid, ch + 1, suffix);
 }
 
 static void publishState(uint8_t ch) {
@@ -278,14 +278,14 @@ static void publishDiscovery(uint8_t ch) {
   doc["command_topic"] = buf;
   topicFor(buf, sizeof(buf), ch, "state");
   doc["state_topic"] = buf;
-  snprintf(buf, sizeof(buf), "xh12v/%s/availability", uid);
+  snprintf(buf, sizeof(buf), "xhdc/%s/availability", uid);
   doc["availability_topic"] = buf;
 
   JsonObject dev = doc.createNestedObject("device");
   dev["identifiers"][0] = uid;
   dev["name"] = cfg.name;
   dev["manufacturer"] = "xtreme house";
-  dev["model"] = "12-V-Dimmer 16 Kanal (D1 mini)";
+  dev["model"] = "DC-Dimmer 16 Kanal (D1 mini)";
   dev["sw_version"] = FW_VERSION;
   if (cfg.room[0]) dev["suggested_area"] = cfg.room;
 
@@ -297,7 +297,7 @@ static void publishDiscovery(uint8_t ch) {
 }
 
 static void publishRebootButton() {
-  const String p = xhRebootDiscoveryPayload(uid, cfg.name, "12-V-Dimmer 16 Kanal (D1 mini)", cfg.room);
+  const String p = xhRebootDiscoveryPayload(uid, cfg.name, "DC-Dimmer 16 Kanal (D1 mini)", cfg.room);
   mqtt.publish(xhRebootDiscoveryTopic(uid).c_str(), p.c_str(), true);
 }
 
@@ -359,7 +359,7 @@ static void publishAll() {
 
 static void mqttConnectAndSetup() {
   char avail[64];
-  snprintf(avail, sizeof(avail), "xh12v/%s/availability", uid);
+  snprintf(avail, sizeof(avail), "xhdc/%s/availability", uid);
   mqtt.setServer(cfg.mqttHost, cfg.mqttPort);
   if (!mqtt.connect(uid, cfg.mqttUser, cfg.mqttPass, avail, 0, true, "offline")) return;
 
@@ -692,7 +692,7 @@ static void setupWeb() {
 void setup() {
   Serial.begin(115200);
   Serial.println();
-  Serial.printf("12V-Dimmer %s startet\n", FW_VERSION);
+  Serial.printf("DC-Dimmer %s startet\n", FW_VERSION);
 
   EEPROM.begin(EEPROM_SIZE);
   loadCfg();
@@ -713,11 +713,11 @@ void setup() {
 
   uint8_t mac[6];
   WiFi.macAddress(mac);
-  snprintf(uid, sizeof(uid), "xh12v_%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  snprintf(uid, sizeof(uid), "xhdc_%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   Serial.printf("uid=%s\n", uid);
 
   WiFi.mode(WIFI_STA);
-  WiFi.hostname("12v-dimmer");
+  WiFi.hostname("dc-dimmer");
   WiFi.begin(cfg.ssid, cfg.wpass);
 
   mqtt.setBufferSize(900);
@@ -736,7 +736,7 @@ static void wifiTick() {
       Serial.println("WLAN verbunden, Setup-Netz aus");
     }
     if (!mdnsOn) {
-      mdnsOn = MDNS.begin("12v-dimmer");
+      mdnsOn = MDNS.begin("dc-dimmer");
       Serial.printf("WLAN ok, ip=%s\n", WiFi.localIP().toString().c_str());
     }
     return;
@@ -744,9 +744,9 @@ static void wifiTick() {
   if (!wifiLostSince) wifiLostSince = millis();
   if (!apOn && millis() - wifiLostSince > AP_AFTER_MS) {
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP("12V-Dimmer-Setup");
+    WiFi.softAP("DC-Dimmer-Setup");
     apOn = true;
-    Serial.println("kein WLAN, Setup-Netz 12V-Dimmer-Setup offen");
+    Serial.println("kein WLAN, Setup-Netz DC-Dimmer-Setup offen");
   }
 }
 
