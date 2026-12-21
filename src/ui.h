@@ -17,6 +17,7 @@ html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,Segoe UI,Roboto,Arial,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:10px max(16px,env(safe-area-inset-left));display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 header .title{font-weight:650;font-size:18px;white-space:nowrap;flex:1}
+.lang{display:flex;align-items:center;gap:6px;min-height:44px;min-width:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--field);color:var(--text);cursor:pointer;font-weight:600}
 select,input,button{font:inherit}
 main{max-width:920px;margin:0 auto;padding:12px max(14px,env(safe-area-inset-left)) 60px}
 nav{display:flex;gap:8px;margin:4px 0 14px}
@@ -49,6 +50,8 @@ input[type=file]{padding:8px}
 .ch:last-child{border-bottom:0}
 .ch .top{display:grid;grid-template-columns:1fr;gap:8px}
 .ch .top input{min-width:0}
+.fld{display:flex;flex-direction:column;gap:4px;min-width:0}
+.fld span{color:var(--muted);font-size:14px}
 .ch .ctl{display:flex;gap:10px;align-items:center}
 .ch input[type=range]{flex:1;min-width:0;height:36px;accent-color:var(--accent)}
 .ch .pill{min-width:92px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--field);color:var(--text);font-weight:600;cursor:pointer;padding:0 12px}
@@ -65,7 +68,7 @@ input[type=file]{padding:8px}
 <body>
 <header>
   <span class="title">DC-Dimmer</span>
-  <select id="lang" aria-label="Language" onchange="setLang(this.value)"><option value="de">Deutsch</option><option value="en">English</option></select>
+  <button id="langBtn" class="lang" onclick="setLang(L==='de'?'en':'de')" aria-label="Sprache / Language"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg><span id="langCode">DE</span></button>
 </header>
 <main>
 <nav>
@@ -180,7 +183,7 @@ save:"Einstellungen speichern",saveNames:"Namen und Räume speichern",
 newpass:"Neues Passwort",setpw:"Passwort setzen",clearpw:"Passwort entfernen",
 secrets:"Mit WLAN- und MQTT-Passwörtern",pass8:"Passwort für die Datei (min. 8)",
 export:"Exportieren",importfile:"Datei",import:"Importieren",check:"Auf Updates prüfen",binfile:"Firmware (.bin) hochladen",install:"Hochladen und installieren",reboot:"Neustart",
-on:"An",off:"Aus",last:"Letzter Stand",none:"Aus lassen",name:"Name",room_ch:"Raum",
+on:"An",off:"Aus",last:"Letzter Stand",none:"Aus lassen",name:"Name",room_ch:"Raum",chDev:"Gerät",
 ok:"Gespeichert.",err:"Fehler",pwset:"Passwort gesetzt.",pwclr:"Passwort entfernt.",imp:"Importiert.",upd:"Update installiert, Neustart...",dl:"Lade Firmware von GitHub...",installNow:"Neue Version installieren",
 noupd:"Aktuell.",newupd:"Neue Version verfügbar:"},
 en:{status:"Status",einst:"Settings",
@@ -192,13 +195,13 @@ save:"Save settings",saveNames:"Save names and rooms",
 newpass:"New password",setpw:"Set password",clearpw:"Remove password",
 secrets:"Include Wi-Fi and MQTT passwords",pass8:"File password (min. 8)",
 export:"Export",importfile:"File",import:"Import",check:"Check for updates",binfile:"Upload firmware (.bin)",install:"Upload and install",reboot:"Reboot",
-on:"On",off:"Off",last:"Last state",none:"Stay off",name:"Name",room_ch:"Room",
+on:"On",off:"Off",last:"Last state",none:"Stay off",name:"Name",room_ch:"Room",chDev:"Device",
 ok:"Saved.",err:"Error",pwset:"Password set.",pwclr:"Password removed.",imp:"Imported.",upd:"Update installed, rebooting...",dl:"Downloading firmware from GitHub...",installNow:"Install new version",
 noupd:"Up to date.",newupd:"New version available:"}};
 let L=(navigator.language||"de").startsWith("en")?"en":"de";
 function t(k){return (T[L][k])||k}
 function applyLang(){
-  document.documentElement.lang=L; document.getElementById("lang").value=L;
+  document.documentElement.lang=L; document.getElementById("langCode").textContent=L.toUpperCase();
   document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.dataset.t));
   document.querySelectorAll("nav button").forEach(b=>b.textContent=t(b.dataset.s));
   document.querySelectorAll("#restore option")[0].textContent=t("none");
@@ -206,7 +209,7 @@ function applyLang(){
   document.querySelectorAll("#expSec option")[0].textContent=t("off");
   document.querySelectorAll("#expSec option")[1].textContent=t("on");
 }
-function setLang(v){L=v;applyLang();loadState();loadConfig();}
+function setLang(v){L=v;applyLang();document.getElementById("chs").dataset.built="0";loadState();loadConfig();}
 function show(id){document.querySelectorAll(".tab").forEach(s=>s.classList.toggle("on",s.id===id));
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.s===id));
   window.scrollTo({top:0});}
@@ -228,8 +231,8 @@ async function loadState(){
       for(let i=0;i<s.ch.length;i++){
         const d=document.createElement("div"); d.className="ch";
         d.innerHTML=`<div class="top">
-            <input type="text" maxlength="23" data-k="name" aria-label="${t("name")} ${i+1}">
-            <input type="text" maxlength="23" data-k="room" aria-label="${t("room_ch")} ${i+1}" placeholder="${t("room_ch")}">
+            <label class="fld"><span>${t("chDev")}</span><input type="text" maxlength="23" data-k="name"></label>
+            <label class="fld"><span>${t("room_ch")}</span><input type="text" maxlength="23" data-k="room"></label>
           </div>
           <div class="ctl">
             <button class="pill" data-k="btn"></button>
