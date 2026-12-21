@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.3"
+#define FW_VERSION "0.2.4"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -635,7 +635,7 @@ static void applyImport(AsyncWebServerRequest *req) {
 static void setupWeb() {
   server.on("/", HTTP_GET, [](AsyncWebServerRequest *req) {
     AUTH_OR_RETURN(req);
-    req->send_P(200, "text/html; charset=utf-8", UI_HTML);
+    xhSendUi(req, UI_PARTS, UI_PARTS_N);
   });
   server.on("/api/state", HTTP_GET, sendState);
   server.on("/api/config", HTTP_GET, sendConfig);
