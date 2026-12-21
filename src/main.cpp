@@ -1,53 +1,162 @@
 // xtreme house 12-V-Dimmer (Wemos D1 mini / ESP8266 + PCA9685)
-// 16 PWM-Kanäle, Fading in der Firmware, Home-Assistant-Discovery über MQTT.
+// 16 PWM-Kanäle, Fading in der Firmware, Home-Assistant-Discovery über MQTT,
+// Weboberfläche mit Einstellungen, Passwortschutz, Export/Import und Updates (xtreme-house-core).
 //
 // Verdrahtung: PCA9685 an D1 (SCL) und D2 (SDA), Adresse 0x40.
 
 #include <Arduino.h>
-#include <ArduinoJson.h>
-#include <ESP8266WiFi.h>
-#include <PubSubClient.h>
 #include <Wire.h>
+#include <EEPROM.h>
+#include <ESP8266WiFi.h>
+#include <ESP8266mDNS.h>
+#include <Updater.h>
+#include <ESPAsyncTCP.h>
+#include <ESPAsyncWebServer.h>
+#include <PubSubClient.h>
+#include <ArduinoJson.h>
 #include <math.h>
+#include "ui.h"
+#include <secure_io.h>
+#include <web_auth.h>
+
+// Lokal (nicht im Repo): Startwerte für WLAN und MQTT.
+#if __has_include("secrets.h")
 #include "secrets.h"
+#define SEED_SSID WIFI_SSID
+#define SEED_PASS WIFI_PASS
+#define SEED_MQTT_HOST MQTT_HOST
+#define SEED_MQTT_PORT MQTT_PORT
+#define SEED_MQTT_USER MQTT_USER
+#define SEED_MQTT_PASS MQTT_PASS
+#else
+#define SEED_SSID ""
+#define SEED_PASS ""
+#define SEED_MQTT_HOST ""
+#define SEED_MQTT_PORT 1883
+#define SEED_MQTT_USER ""
+#define SEED_MQTT_PASS ""
+#endif
+
+#define FW_VERSION "0.2.0"
+#define UPD_REPO "dr-apple/xtreme-house-12v-dimmer"
+#define FW_USER_AGENT "xh12v-dimmer-firmware"
+#include <github_update.h>
+#include <device_button.h>
 
 // ---------- Hardware ----------
 static const uint8_t PCA_ADDR = 0x40;
-static const uint16_t PWM_FREQ_HZ = 1000;   // wie bisher im ESPHome-Dimmer
-static const float GAMMA = 2.8f;            // wie bisher im ESPHome-Dimmer
-static const uint8_t SDA_PIN = D2;          // GPIO4
-static const uint8_t SCL_PIN = D1;          // GPIO5
-
-// ---------- Kanäle ----------
+static const uint16_t PWM_FREQ_HZ = 1000;
+static const float GAMMA = 2.8f;
+static const uint8_t SDA_PIN = D2;   // GPIO4
+static const uint8_t SCL_PIN = D1;   // GPIO5
 static const uint8_t CHANNELS = 16;
-// Testnamen: bewusst anders als der ESPHome-Dimmer, damit keine Entitäten kollidieren.
-static const char* const CHANNEL_NAMES[CHANNELS] = {
-  "Testlampe 1", "Testlampe 2", "Testlampe 3", "Testlampe 4",
-  "Testlampe 5", "Testlampe 6", "Testlampe 7", "Testlampe 8",
-  "Testlampe 9", "Testlampe 10", "Testlampe 11", "Testlampe 12",
-  "Testlampe 13", "Testlampe 14", "Testlampe 15", "Testlampe 16",
+
+// ---------- Fading / Zeiten ----------
+static const unsigned long TICK_MS = 20;
+static const uint32_t AP_AFTER_MS = 60000;   // ohne WLAN nach 60 s Setup-Netz öffnen
+static const uint32_t SAVE_DELAY_MS = 3000;  // Zustand erst nach Ruhe in EEPROM schreiben
+
+// ---------- Konfiguration (EEPROM) ----------
+static const uint32_t CFG_MAGIC = 0x44494D32;  // "DIM2"
+static const size_t EEPROM_SIZE = 1536;
+
+struct Cfg {
+  uint32_t magic;
+  char ssid[33];
+  char wpass[65];
+  char mqttHost[64];
+  uint16_t mqttPort;
+  char mqttUser[33];
+  char mqttPass[33];
+  char name[32];                 // Gerätename in HA
+  char room[24];                 // Raum des Geräts (Standard für alle Kanäle)
+  uint16_t transMs;              // Standard-Übergang in ms
+  uint8_t restore;               // 0 = aus lassen, 1 = letzter Stand
+  uint8_t res;                   // Auflösung: 0 = 100, 1 = 255, 2 = 4096 Schritte
+  uint8_t minPct;                // Dimmbereich untere Grenze in %
+  uint8_t maxPct;                // Dimmbereich obere Grenze in %
+  char chName[CHANNELS][24];
+  char chRoom[CHANNELS][24];
+  XhWebAuth auth;
+  uint8_t lastOn[CHANNELS];      // für "letzter Stand"
+  uint8_t lastBri[CHANNELS];
 };
+static Cfg cfg;
+static bool cfgDirty = false;
+static uint32_t cfgDirtySince = 0;
 
-// ---------- Fading ----------
-static const unsigned long TICK_MS = 20;            // Schrittintervall
-static const uint16_t DEFAULT_TRANSITION_MS = 1500; // wie default_transition_length
+static void copyStr(char *dst, size_t n, const String &s) {
+  strncpy(dst, s.c_str(), n - 1);
+  dst[n - 1] = '\0';
+}
 
+static void setDefaults() {
+  memset(&cfg, 0, sizeof(cfg));
+  cfg.magic = CFG_MAGIC;
+  copyStr(cfg.ssid, sizeof(cfg.ssid), SEED_SSID);
+  copyStr(cfg.wpass, sizeof(cfg.wpass), SEED_PASS);
+  copyStr(cfg.mqttHost, sizeof(cfg.mqttHost), SEED_MQTT_HOST);
+  cfg.mqttPort = SEED_MQTT_PORT;
+  copyStr(cfg.mqttUser, sizeof(cfg.mqttUser), SEED_MQTT_USER);
+  copyStr(cfg.mqttPass, sizeof(cfg.mqttPass), SEED_MQTT_PASS);
+  copyStr(cfg.name, sizeof(cfg.name), "12V-Dimmer");
+  cfg.transMs = 1500;
+  cfg.restore = 0;
+  cfg.res = 2;
+  cfg.minPct = 0;
+  cfg.maxPct = 100;
+  for (uint8_t i = 0; i < CHANNELS; i++) {
+    char b[24];
+    snprintf(b, sizeof(b), "Kanal %u", i + 1);
+    copyStr(cfg.chName[i], sizeof(cfg.chName[i]), b);
+  }
+}
+
+static void loadCfg() {
+  EEPROM.get(0, cfg);
+  if (cfg.magic != CFG_MAGIC) setDefaults();
+}
+
+static void saveCfgNow() {
+  cfg.magic = CFG_MAGIC;
+  EEPROM.put(0, cfg);
+  EEPROM.commit();
+  cfgDirty = false;
+}
+
+static void markDirty() {
+  cfgDirty = true;
+  cfgDirtySince = millis();
+}
+
+// ---------- Kanal-Zustand ----------
 struct Channel {
-  float level;          // aktuelle Helligkeit 0..255
-  float target;         // Zielhelligkeit 0..255
-  float rate;           // Änderung pro ms
-  float lastOnLevel;    // letzte Helligkeit > 0, für "ON" ohne Wert
-  uint16_t lastDuty;    // zuletzt an den PCA gesendeter Wert
+  float level;     // aktuelle Helligkeit 0..255
+  float target;    // Zielhelligkeit 0..255
+  float rate;      // Änderung pro ms
+  uint16_t lastDuty;
 };
-
 static Channel channels[CHANNELS];
+static float lastBrightness[CHANNELS];
 static unsigned long lastTick = 0;
 
-// ---------- Netzwerk ----------
-WiFiClient wifi;
-PubSubClient mqtt(wifi);
-static char uid[24];      // z. B. xh12v_a1b2c3d4e5f6
+// ---------- Netzwerk / MQTT ----------
+WiFiClient wifiClient;
+PubSubClient mqtt(wifiClient);
+static char uid[24];
 static char topic[96];
+static bool mdnsOn = false;
+static bool apOn = false;
+static uint32_t wifiLostSince = 0;
+static bool restartPending = false;
+static uint32_t restartAt = 0;
+static bool netChanged = false;
+static bool publishAllPending = false;  // Discovery/Zustand erst in loop() senden, nicht im Webhandler
+
+static void scheduleRestart() {
+  restartPending = true;
+  restartAt = millis() + 1500;
+}
 
 // ---------- PCA9685 ----------
 static void pcaWrite(uint8_t reg, uint8_t val) {
@@ -58,65 +167,75 @@ static void pcaWrite(uint8_t reg, uint8_t val) {
 }
 
 static void pcaInit() {
-  // Vorteiler für PWM_FREQ_HZ: round(25 MHz / (4096 * f)) - 1
   uint8_t prescale = (uint8_t)(roundf(25000000.0f / (4096.0f * PWM_FREQ_HZ)) - 1);
-  pcaWrite(0x00, 0x10);          // MODE1: schlafen, nötig zum Setzen des Vorteilers
-  pcaWrite(0xFE, prescale);      // PRE_SCALE
-  pcaWrite(0x00, 0x20);          // MODE1: aufwachen, Auto-Increment
+  pcaWrite(0x00, 0x10);
+  pcaWrite(0xFE, prescale);
+  pcaWrite(0x00, 0x20);
   delay(1);
 }
 
-// duty 0..4095; 0 wird als komplett aus geschrieben (Bit 4 von OFF_H)
+// duty 0..4095 je Kanal; 0 = komplett aus
 static void pcaSetDuty(uint8_t ch, uint16_t duty) {
-  // Register je Kanal: ON_L, ON_H, OFF_L, OFF_H (ab 0x06 + 4*ch)
   Wire.beginTransmission(PCA_ADDR);
   Wire.write(0x06 + 4 * ch);
-  Wire.write(0x00);                       // ON_L: ab Zählerstand 0 an
-  Wire.write(0x00);                       // ON_H
+  Wire.write(0x00);
+  Wire.write(0x00);
   if (duty == 0) {
-    Wire.write(0x00);                     // OFF_L
-    Wire.write(0x10);                     // OFF_H, Bit 4: komplett aus
+    Wire.write(0x00);
+    Wire.write(0x10);
   } else {
-    Wire.write(duty & 0xFF);              // OFF_L
-    Wire.write((duty >> 8) & 0x0F);       // OFF_H
+    Wire.write(duty & 0xFF);
+    Wire.write((duty >> 8) & 0x0F);
   }
   Wire.endTransmission();
 }
 
-// Helligkeit 0..255 -> PWM-Tastgrad mit Gamma, wie das ESPHome-Gerät
+// Helligkeit 0..255 -> Tastgrad: Gamma, dann auf die gewählte Auflösung runden,
+// dann auf den Dimmbereich min..max % abbilden.
 static uint16_t levelToDuty(float level) {
   if (level <= 0.5f) return 0;
   float f = powf(level / 255.0f, GAMMA);
-  return (uint16_t)lroundf(f * 4095.0f);
+  const float steps = cfg.res == 0 ? 100.0f : (cfg.res == 1 ? 255.0f : 4096.0f);
+  f = roundf(f * steps) / steps;
+  const float lo = cfg.minPct * 40.95f;
+  const float hi = cfg.maxPct * 40.95f;
+  float d = lo + f * (hi - lo);
+  if (d < 0) d = 0;
+  if (d > 4095) d = 4095;
+  return (uint16_t)lroundf(d);
 }
 
-// ---------- Fading-Engine ----------
+// ---------- Fading ----------
 static void setTarget(uint8_t ch, float target, uint16_t transitionMs) {
-  Channel& c = channels[ch];
+  Channel &c = channels[ch];
   c.target = target;
-  float diff = fabsf(c.target - c.level);
   if (transitionMs == 0) {
     c.level = c.target;
     c.rate = 0;
   } else {
-    c.rate = diff / (float)transitionMs;
+    c.rate = fabsf(c.target - c.level) / (float)transitionMs;
   }
-  if (target > 0) c.lastOnLevel = target;
+  cfg.lastOn[ch] = target > 0 ? 1 : 0;
+  if (target > 0) {
+    cfg.lastBri[ch] = (uint8_t)lroundf(target);
+    lastBrightness[ch] = target;
+  }
+  markDirty();
 }
 
 static void fadeTick() {
-  unsigned long now = millis();
-  float dt = (float)(now - lastTick);
+  const unsigned long now = millis();
+  const float dt = (float)(now - lastTick);
   lastTick = now;
   for (uint8_t ch = 0; ch < CHANNELS; ch++) {
-    Channel& c = channels[ch];
+    Channel &c = channels[ch];
     if (c.level != c.target) {
-      float step = c.rate * dt;
+      const float step = c.rate * dt;
       if (c.level < c.target) c.level = fminf(c.target, c.level + step);
       else                    c.level = fmaxf(c.target, c.level - step);
       if (c.rate == 0) c.level = c.target;
     }
-    uint16_t duty = levelToDuty(c.level);
+    const uint16_t duty = levelToDuty(c.level);
     if (duty != c.lastDuty) {
       pcaSetDuty(ch, duty);
       c.lastDuty = duty;
@@ -125,13 +244,13 @@ static void fadeTick() {
 }
 
 // ---------- MQTT ----------
-static void topicFor(char* buf, size_t len, uint8_t ch, const char* suffix) {
+static void topicFor(char *buf, size_t len, uint8_t ch, const char *suffix) {
   snprintf(buf, len, "xh12v/%s/ch%02u/%s", uid, ch + 1, suffix);
 }
 
 static void publishState(uint8_t ch) {
-  Channel& c = channels[ch];
-  bool on = c.target > 0;
+  const Channel &c = channels[ch];
+  const bool on = c.target > 0;
   StaticJsonDocument<96> doc;
   doc["state"] = on ? "ON" : "OFF";
   doc["brightness"] = (int)lroundf(on ? c.target : 0);
@@ -145,13 +264,14 @@ static void publishDiscovery(uint8_t ch) {
   char objectId[40];
   snprintf(objectId, sizeof(objectId), "%s_ch%02u", uid, ch + 1);
 
-  StaticJsonDocument<768> doc;
-  doc["name"] = CHANNEL_NAMES[ch];
+  StaticJsonDocument<800> doc;
+  doc["name"] = cfg.chName[ch];
   doc["unique_id"] = objectId;
   doc["schema"] = "json";
   doc["brightness"] = true;
   doc["brightness_scale"] = 255;
-  doc["suggested_area"] = "Labor";
+  const char *area = cfg.chRoom[ch][0] ? cfg.chRoom[ch] : cfg.room;
+  if (area[0]) doc["suggested_area"] = area;
 
   char buf[96];
   topicFor(buf, sizeof(buf), ch, "set");
@@ -163,30 +283,35 @@ static void publishDiscovery(uint8_t ch) {
 
   JsonObject dev = doc.createNestedObject("device");
   dev["identifiers"][0] = uid;
-  dev["name"] = "Testdimmer";
+  dev["name"] = cfg.name;
   dev["manufacturer"] = "xtreme house";
-  dev["model"] = "16-Kanal-Dimmer (D1 mini)";
+  dev["model"] = "12-V-Dimmer 16 Kanal (D1 mini)";
+  dev["sw_version"] = FW_VERSION;
+  if (cfg.room[0]) dev["suggested_area"] = cfg.room;
 
-  char payload[768];
-  size_t n = serializeJson(doc, payload, sizeof(payload));
-  (void)n;
+  char payload[800];
+  serializeJson(doc, payload, sizeof(payload));
   char cfgTopic[96];
   snprintf(cfgTopic, sizeof(cfgTopic), "homeassistant/light/%s/config", objectId);
   mqtt.publish(cfgTopic, payload, true);
 }
 
-static void handleCommand(uint8_t ch, const char* payload) {
+static void publishRebootButton() {
+  const String p = xhRebootDiscoveryPayload(uid, cfg.name, "12-V-Dimmer 16 Kanal (D1 mini)", cfg.room);
+  mqtt.publish(xhRebootDiscoveryTopic(uid).c_str(), p.c_str(), true);
+}
+
+static void handleCommand(uint8_t ch, const char *payload) {
   StaticJsonDocument<192> doc;
   if (deserializeJson(doc, payload)) return;
 
-  uint16_t transitionMs = DEFAULT_TRANSITION_MS;
+  uint16_t transitionMs = cfg.transMs;
   if (doc.containsKey("transition")) {
-    float s = doc["transition"].as<float>();
+    const float s = doc["transition"].as<float>();
     if (s >= 0 && s <= 600) transitionMs = (uint16_t)(s * 1000.0f);
   }
 
-  const char* state = doc["state"] | "";
-  Channel& c = channels[ch];
+  const char *state = doc["state"] | "";
   if (strcmp(state, "OFF") == 0) {
     setTarget(ch, 0, transitionMs);
   } else if (strcmp(state, "ON") == 0 || doc.containsKey("brightness")) {
@@ -194,7 +319,7 @@ static void handleCommand(uint8_t ch, const char* payload) {
     if (doc.containsKey("brightness")) {
       target = constrain(doc["brightness"].as<float>(), 1.0f, 255.0f);
     } else {
-      target = c.lastOnLevel > 0 ? c.lastOnLevel : 255.0f;
+      target = lastBrightness[ch] > 0 ? lastBrightness[ch] : 255.0f;
     }
     setTarget(ch, target, transitionMs);
   } else {
@@ -203,14 +328,19 @@ static void handleCommand(uint8_t ch, const char* payload) {
   publishState(ch);
 }
 
-static void onMessage(char* t, byte* payload, unsigned int length) {
-  // Topic: xh12v/<uid>/chNN/set
+static void onMessage(char *t, byte *payload, unsigned int length) {
+  char rebootTopic[64];
+  snprintf(rebootTopic, sizeof(rebootTopic), "%s", xhRebootTopic(uid).c_str());
+  if (strcmp(t, rebootTopic) == 0) {
+    scheduleRestart();
+    return;
+  }
   for (uint8_t ch = 0; ch < CHANNELS; ch++) {
     char expected[96];
     topicFor(expected, sizeof(expected), ch, "set");
     if (strcmp(t, expected) == 0) {
       char body[192];
-      unsigned int n = length < sizeof(body) - 1 ? length : sizeof(body) - 1;
+      const unsigned int n = length < sizeof(body) - 1 ? length : sizeof(body) - 1;
       memcpy(body, payload, n);
       body[n] = '\0';
       handleCommand(ch, body);
@@ -219,57 +349,418 @@ static void onMessage(char* t, byte* payload, unsigned int length) {
   }
 }
 
+static void publishAll() {
+  for (uint8_t ch = 0; ch < CHANNELS; ch++) {
+    publishDiscovery(ch);
+    publishState(ch);
+  }
+  publishRebootButton();
+}
+
 static void mqttConnectAndSetup() {
   char avail[64];
   snprintf(avail, sizeof(avail), "xh12v/%s/availability", uid);
-  if (!mqtt.connect(uid, MQTT_USER, MQTT_PASS, avail, 0, true, "offline")) return;
+  mqtt.setServer(cfg.mqttHost, cfg.mqttPort);
+  if (!mqtt.connect(uid, cfg.mqttUser, cfg.mqttPass, avail, 0, true, "offline")) return;
 
   mqtt.publish(avail, "online", true);
   for (uint8_t ch = 0; ch < CHANNELS; ch++) {
-    publishDiscovery(ch);
     topicFor(topic, sizeof(topic), ch, "set");
     mqtt.subscribe(topic);
-    publishState(ch);
   }
+  mqtt.subscribe(xhRebootTopic(uid).c_str());
+  publishAll();
+}
+
+// ---------- Konfiguration anwenden / exportieren ----------
+static bool jsonStr(JsonObjectConst o, const char *k, char *dst, size_t n) {
+  if (!o.containsKey(k)) return false;
+  copyStr(dst, n, String(o[k] | ""));
+  return true;
+}
+
+// Setzt alle Felder, die im JSON vorkommen. Leere Passwörter lassen das alte stehen.
+static void applySettings(JsonObjectConst o) {
+  if (o.containsKey("ssid") && String(o["ssid"] | "") != String(cfg.ssid)) netChanged = true;
+  if (o.containsKey("ssid")) jsonStr(o, "ssid", cfg.ssid, sizeof(cfg.ssid));
+  if (o.containsKey("wpass") && String(o["wpass"] | "").length()) { jsonStr(o, "wpass", cfg.wpass, sizeof(cfg.wpass)); netChanged = true; }
+  if (o.containsKey("mqttHost")) { jsonStr(o, "mqttHost", cfg.mqttHost, sizeof(cfg.mqttHost)); netChanged = true; }
+  if (o.containsKey("mqttPort")) { cfg.mqttPort = constrain(o["mqttPort"].as<int>(), 1, 65535); netChanged = true; }
+  if (o.containsKey("mqttUser")) { jsonStr(o, "mqttUser", cfg.mqttUser, sizeof(cfg.mqttUser)); netChanged = true; }
+  if (o.containsKey("mqttPass") && String(o["mqttPass"] | "").length()) { jsonStr(o, "mqttPass", cfg.mqttPass, sizeof(cfg.mqttPass)); netChanged = true; }
+  if (o.containsKey("name")) jsonStr(o, "name", cfg.name, sizeof(cfg.name));
+  if (o.containsKey("room")) jsonStr(o, "room", cfg.room, sizeof(cfg.room));
+  if (o.containsKey("minPct")) cfg.minPct = constrain(o["minPct"].as<int>(), 0, 99);
+  if (o.containsKey("maxPct")) cfg.maxPct = constrain(o["maxPct"].as<int>(), 1, 100);
+  if (cfg.minPct >= cfg.maxPct) cfg.minPct = cfg.maxPct - 1;
+  if (o.containsKey("res")) cfg.res = constrain(o["res"].as<int>(), 0, 2);
+  if (o.containsKey("trans")) {
+    const float s = o["trans"].as<float>();
+    if (s >= 0 && s <= 600) cfg.transMs = (uint16_t)(s * 1000.0f);
+  }
+  if (o.containsKey("restore")) cfg.restore = o["restore"].as<int>() ? 1 : 0;
+  if (o.containsKey("chNames") && o["chNames"].is<JsonArrayConst>()) {
+    JsonArrayConst arr = o["chNames"].as<JsonArrayConst>();
+    for (uint8_t i = 0; i < CHANNELS && i < arr.size(); i++) {
+      JsonObjectConst e = arr[i].as<JsonObjectConst>();
+      jsonStr(e, "name", cfg.chName[i], sizeof(cfg.chName[i]));
+      jsonStr(e, "room", cfg.chRoom[i], sizeof(cfg.chRoom[i]));
+    }
+  }
+  markDirty();
+  publishAllPending = true;
+  if (netChanged) scheduleRestart();
+}
+
+static String configPlainJson(bool secrets) {
+  DynamicJsonDocument d(3072);
+  d["ssid"] = cfg.ssid;
+  if (secrets) d["wpass"] = cfg.wpass;
+  d["mqttHost"] = cfg.mqttHost;
+  d["mqttPort"] = cfg.mqttPort;
+  d["mqttUser"] = cfg.mqttUser;
+  if (secrets) d["mqttPass"] = cfg.mqttPass;
+  d["name"] = cfg.name;
+  d["room"] = cfg.room;
+  d["minPct"] = cfg.minPct;
+  d["maxPct"] = cfg.maxPct;
+  d["res"] = cfg.res;
+  d["trans"] = cfg.transMs / 1000.0f;
+  d["restore"] = cfg.restore;
+  JsonArray ch = d.createNestedArray("chNames");
+  for (uint8_t i = 0; i < CHANNELS; i++) {
+    JsonObject o = ch.createNestedObject();
+    o["name"] = cfg.chName[i];
+    o["room"] = cfg.chRoom[i];
+  }
+  String out;
+  serializeJson(d, out);
+  return out;
+}
+
+// ---------- Webserver ----------
+static AsyncWebServer server(80);
+
+static void bodyCollect(AsyncWebServerRequest *req, uint8_t *data, size_t len, size_t index, size_t total) {
+  if (total == 0 || total > 6144) return;
+  if (index == 0) {
+    if (req->_tempObject) free(req->_tempObject);
+    req->_tempObject = malloc(total + 1);
+  }
+  if (!req->_tempObject) return;
+  memcpy((uint8_t *)req->_tempObject + index, data, len);
+  if (index + len >= total) ((char *)req->_tempObject)[total] = 0;
+}
+
+static String takeBody(AsyncWebServerRequest *req) {
+  String s = req->_tempObject ? String((char *)req->_tempObject) : String();
+  if (req->_tempObject) free(req->_tempObject);
+  req->_tempObject = nullptr;
+  return s;
+}
+
+#define AUTH_OR_RETURN(req) \
+  if (!xhAuthOk(req, cfg.auth)) { xhAuthChallenge(req); return; }
+
+static void sendState(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  DynamicJsonDocument d(2048);
+  d["name"] = cfg.name;
+  d["room"] = cfg.room;
+  d["fw"] = FW_VERSION;
+  d["ip"] = WiFi.localIP().toString();
+  d["rssi"] = WiFi.RSSI();
+  d["mqtt"] = mqtt.connected();
+  JsonArray ch = d.createNestedArray("ch");
+  for (uint8_t i = 0; i < CHANNELS; i++) {
+    JsonObject o = ch.createNestedObject();
+    o["name"] = cfg.chName[i];
+    o["room"] = cfg.chRoom[i][0] ? cfg.chRoom[i] : cfg.room;
+    o["on"] = channels[i].target > 0;
+    o["bri"] = (int)lroundf(channels[i].target);
+  }
+  String out;
+  serializeJson(d, out);
+  req->send(200, "application/json", out);
+}
+
+static void sendConfig(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  DynamicJsonDocument d(3072);
+  d["ssid"] = cfg.ssid;
+  d["mqttHost"] = cfg.mqttHost;
+  d["mqttPort"] = cfg.mqttPort;
+  d["mqttUser"] = cfg.mqttUser;
+  d["name"] = cfg.name;
+  d["room"] = cfg.room;
+  d["minPct"] = cfg.minPct;
+  d["maxPct"] = cfg.maxPct;
+  d["res"] = cfg.res;
+  d["trans"] = cfg.transMs / 1000.0f;
+  d["restore"] = cfg.restore;
+  JsonArray ch = d.createNestedArray("ch");
+  for (uint8_t i = 0; i < CHANNELS; i++) {
+    JsonObject o = ch.createNestedObject();
+    o["name"] = cfg.chName[i];
+    o["room"] = cfg.chRoom[i];
+  }
+  String out;
+  serializeJson(d, out);
+  req->send(200, "application/json", out);
+}
+
+static void applyConfig(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  const String body = takeBody(req);
+  DynamicJsonDocument d(4096);
+  if (deserializeJson(d, body)) {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"body\"}");
+    return;
+  }
+  applySettings(d.as<JsonObjectConst>());
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+static void applyPassword(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  const String body = takeBody(req);
+  DynamicJsonDocument d(256);
+  if (deserializeJson(d, body)) {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"body\"}");
+    return;
+  }
+  const String pw = d["pw"] | "";
+  if (pw.length() == 0) {
+    cfg.auth.enabled = 0;
+  } else if (pw.length() < 8) {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"short\"}");
+    return;
+  } else {
+    if (os_get_random(cfg.auth.salt, sizeof(cfg.auth.salt)) != 0) {
+      req->send(500, "application/json", "{\"ok\":false,\"err\":\"rand\"}");
+      return;
+    }
+    xhPwHash(pw, cfg.auth.salt, cfg.auth.hash);
+    cfg.auth.enabled = 1;
+  }
+  markDirty();
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+static void applyChannel(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  const String body = takeBody(req);
+  DynamicJsonDocument d(256);
+  if (deserializeJson(d, body)) {
+    req->send(400, "application/json", "{\"ok\":false}");
+    return;
+  }
+  const int ch = d["ch"] | -1;
+  if (ch < 0 || ch >= CHANNELS) {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"ch\"}");
+    return;
+  }
+  if (d.containsKey("brightness")) {
+    const float b = constrain(d["brightness"].as<float>(), 0.0f, 255.0f);
+    setTarget(ch, b, cfg.transMs);
+  } else if (d.containsKey("on")) {
+    setTarget(ch, d["on"].as<bool>() ? (lastBrightness[ch] > 0 ? lastBrightness[ch] : 255.0f) : 0, cfg.transMs);
+  }
+  if (mqtt.connected()) publishState(ch);
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+static void applyExport(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  const String body = takeBody(req);
+  DynamicJsonDocument in(256);
+  if (deserializeJson(in, body)) {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"body\"}");
+    return;
+  }
+  const bool secrets = in["secrets"] | false;
+  const String pass = in["pass"] | "";
+  const String plain = configPlainJson(secrets);
+  if (!secrets) {
+    req->send(200, "application/json", "{\"format\":\"dimmer-config\",\"version\":1,\"encrypted\":false,\"config\":" + plain + "}");
+    return;
+  }
+  if (pass.length() < 8) {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"pass\"}");
+    return;
+  }
+  String s, iv, dt, mc;
+  if (!sealConfig(pass, (const uint8_t *)plain.c_str(), plain.length(), s, iv, dt, mc)) {
+    req->send(500, "application/json", "{\"ok\":false,\"err\":\"crypto\"}");
+    return;
+  }
+  req->send(200, "application/json",
+            "{\"format\":\"dimmer-config\",\"version\":1,\"encrypted\":true,\"salt\":\"" + s + "\",\"iv\":\"" + iv +
+            "\",\"data\":\"" + dt + "\",\"mac\":\"" + mc + "\"}");
+}
+
+static void applyImport(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  const String body = takeBody(req);
+  DynamicJsonDocument d(6144);
+  if (deserializeJson(d, body) || String(d["format"] | "") != "dimmer-config") {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"format\"}");
+    return;
+  }
+  if (d["encrypted"] | false) {
+    const String pass = d["pass"] | "";
+    const size_t cap = 3000;
+    uint8_t *buf = (uint8_t *)malloc(cap);
+    size_t len = 0;
+    const bool ok = buf && openConfig(pass, d["salt"] | "", d["iv"] | "", d["data"] | "", d["mac"] | "", buf, cap, len);
+    if (!ok) {
+      if (buf) free(buf);
+      req->send(403, "application/json", "{\"ok\":false,\"err\":\"pass\"}");
+      return;
+    }
+    DynamicJsonDocument pd(3072);
+    const DeserializationError e = deserializeJson(pd, buf, len);
+    free(buf);
+    if (e) {
+      req->send(400, "application/json", "{\"ok\":false,\"err\":\"data\"}");
+      return;
+    }
+    applySettings(pd.as<JsonObjectConst>());
+  } else {
+    applySettings(d["config"].as<JsonObjectConst>());
+  }
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+static void setupWeb() {
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest *req) {
+    AUTH_OR_RETURN(req);
+    req->send_P(200, "text/html; charset=utf-8", UI_HTML);
+  });
+  server.on("/api/state", HTTP_GET, sendState);
+  server.on("/api/config", HTTP_GET, sendConfig);
+  server.on("/api/config", HTTP_POST, applyConfig, nullptr, bodyCollect);
+  server.on("/api/password", HTTP_POST, applyPassword, nullptr, bodyCollect);
+  server.on("/api/ch", HTTP_POST, applyChannel, nullptr, bodyCollect);
+  server.on("/api/export", HTTP_POST, applyExport, nullptr, bodyCollect);
+  server.on("/api/import", HTTP_POST, applyImport, nullptr, bodyCollect);
+
+  server.on("/api/reboot", HTTP_POST, [](AsyncWebServerRequest *req) {
+    AUTH_OR_RETURN(req);
+    req->send(200, "application/json", "{\"ok\":true}");
+    scheduleRestart();
+  });
+
+  server.on("/api/update/check", HTTP_POST, [](AsyncWebServerRequest *req) {
+    AUTH_OR_RETURN(req);
+    updCheckReq = true;
+    req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  server.on("/api/update/info", HTTP_GET, [](AsyncWebServerRequest *req) {
+    AUTH_OR_RETURN(req);
+    String s = String("{\"cur\":\"") + FW_VERSION + "\",\"latest\":\"" + updLatest +
+               "\",\"avail\":" + (updAvail ? "true" : "false") + ",\"st\":\"" + updState +
+               "\",\"url\":\"" + updUrl + "\",\"err\":\"" + updErr + "\"}";
+    req->send(200, "application/json", s);
+  });
+
+  server.on(
+      "/api/update", HTTP_POST,
+      [](AsyncWebServerRequest *req) {
+        if (!xhAuthOk(req, cfg.auth)) { xhAuthChallenge(req); return; }
+        const bool ok = !Update.hasError();
+        req->send(ok ? 200 : 500, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+        if (ok) scheduleRestart();
+      },
+      [](AsyncWebServerRequest *req, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+        if (!xhAuthOk(req, cfg.auth)) return;
+        if (!index) {
+          Serial.printf("Update: %s\n", filename.c_str());
+          Update.runAsync(true);
+          Update.begin(ESP.getFreeSketchSpace());
+        }
+        if (!Update.hasError()) Update.write(data, len);
+        if (final) Update.end(true);
+      });
+
+  server.onNotFound([](AsyncWebServerRequest *req) { req->send(404, "text/plain", "Not found"); });
+  server.begin();
 }
 
 // ---------- Setup / Loop ----------
 void setup() {
   Serial.begin(115200);
+  Serial.println();
+  Serial.printf("12V-Dimmer %s startet\n", FW_VERSION);
 
-  // Alle Kanäle aus beim Start (wie restore_mode ALWAYS_OFF)
-  for (uint8_t ch = 0; ch < CHANNELS; ch++) {
-    channels[ch] = {0, 0, 0, 0, 0};
-  }
+  EEPROM.begin(EEPROM_SIZE);
+  loadCfg();
+  for (uint8_t ch = 0; ch < CHANNELS; ch++) channels[ch] = {0, 0, 0, 0};
 
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(400000);
   pcaInit();
   for (uint8_t ch = 0; ch < CHANNELS; ch++) pcaSetDuty(ch, 0);
 
+  // Letzten Stand wiederherstellen (ohne Übergang), sonst alles aus
+  if (cfg.restore) {
+    for (uint8_t ch = 0; ch < CHANNELS; ch++) {
+      lastBrightness[ch] = cfg.lastBri[ch] > 0 ? cfg.lastBri[ch] : 255.0f;
+      if (cfg.lastOn[ch]) setTarget(ch, cfg.lastBri[ch] > 0 ? cfg.lastBri[ch] : 255.0f, 0);
+    }
+  }
+
   uint8_t mac[6];
   WiFi.macAddress(mac);
-  snprintf(uid, sizeof(uid), "xh12v_%02x%02x%02x%02x%02x%02x",
-           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  snprintf(uid, sizeof(uid), "xh12v_%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  Serial.printf("uid=%s\n", uid);
 
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.hostname("12v-dimmer");
+  WiFi.begin(cfg.ssid, cfg.wpass);
 
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setBufferSize(900);
   mqtt.setCallback(onMessage);
-
+  setupWeb();
   lastTick = millis();
+}
+
+static void wifiTick() {
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiLostSince = 0;
+    if (apOn) {
+      WiFi.softAPdisconnect(true);
+      WiFi.mode(WIFI_STA);
+      apOn = false;
+      Serial.println("WLAN verbunden, Setup-Netz aus");
+    }
+    if (!mdnsOn) {
+      mdnsOn = MDNS.begin("12v-dimmer");
+      Serial.printf("WLAN ok, ip=%s\n", WiFi.localIP().toString().c_str());
+    }
+    return;
+  }
+  if (!wifiLostSince) wifiLostSince = millis();
+  if (!apOn && millis() - wifiLostSince > AP_AFTER_MS) {
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAP("12V-Dimmer-Setup");
+    apOn = true;
+    Serial.println("kein WLAN, Setup-Netz 12V-Dimmer-Setup offen");
+  }
 }
 
 void loop() {
   static unsigned long lastReport = 0;
   if (millis() - lastReport >= 5000) {
     lastReport = millis();
-    Serial.printf("wifi=%d ip=%s rssi=%d mqtt=%d uid=%s\n",
+    Serial.printf("wifi=%d ip=%s rssi=%d mqtt=%d uid=%s fw=%s\n",
                   (int)WiFi.status(), WiFi.localIP().toString().c_str(),
-                  (int)WiFi.RSSI(), mqtt.state(), uid);
+                  (int)WiFi.RSSI(), mqtt.state(), uid, FW_VERSION);
   }
+
+  wifiTick();
+
   if (WiFi.status() == WL_CONNECTED && !mqtt.connected()) {
     static unsigned long lastTry = 0;
     if (millis() - lastTry > 5000) {
@@ -278,10 +769,19 @@ void loop() {
     }
   }
   mqtt.loop();
+  if (publishAllPending && mqtt.connected()) {
+    publishAllPending = false;
+    publishAll();
+  }
 
-  static unsigned long lastFade = 0;
-  if (millis() - lastFade >= TICK_MS) {
-    lastFade = millis();
-    fadeTick();
+  if (millis() - lastTick >= TICK_MS) fadeTick();
+
+  if (cfgDirty && millis() - cfgDirtySince > SAVE_DELAY_MS) saveCfgNow();
+
+  updateTick();
+
+  if (restartPending && (int32_t)(millis() - restartAt) >= 0) {
+    if (cfgDirty) saveCfgNow();
+    ESP.restart();
   }
 }
