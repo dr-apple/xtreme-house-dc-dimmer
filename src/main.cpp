@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.18"
+#define FW_VERSION "0.2.19"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -135,6 +135,7 @@ struct Channel {
   float target;    // Zielhelligkeit 0..255
   float rate;      // Änderung pro ms
   uint16_t lastDuty;
+  float lastPub;   // zuletzt während einer Fahrt gemeldete Helligkeit
 };
 static Channel channels[CHANNELS];
 static float lastBrightness[CHANNELS];
@@ -223,6 +224,11 @@ static void setTarget(uint8_t ch, float target, uint16_t transitionMs) {
   markDirty();
 }
 
+static void publishLevel(uint8_t ch);
+
+// Meldeschritt während einer Fahrt: 1 % der Helligkeit (2,55 von 255)
+static const float LIVE_STEP = 2.55f;
+
 static void fadeTick() {
   const unsigned long now = millis();
   const float dt = (float)(now - lastTick);
@@ -234,6 +240,11 @@ static void fadeTick() {
       if (c.level < c.target) c.level = fminf(c.target, c.level + step);
       else                    c.level = fmaxf(c.target, c.level - step);
       if (c.rate == 0) c.level = c.target;
+      // Während der Fahrt im 1-%-Raster an Home Assistant melden, damit der Verlauf sichtbar ist
+      if (fabsf(c.level - c.lastPub) >= LIVE_STEP) {
+        c.lastPub = c.level;
+        publishLevel(ch);
+      }
     }
     const uint16_t duty = levelToDuty(c.level);
     if (duty != c.lastDuty) {
@@ -254,6 +265,19 @@ static void publishState(uint8_t ch) {
   StaticJsonDocument<96> doc;
   doc["state"] = on ? "ON" : "OFF";
   doc["brightness"] = (int)lroundf(on ? c.target : 0);
+  char payload[96];
+  serializeJson(doc, payload, sizeof(payload));
+  topicFor(topic, sizeof(topic), ch, "state");
+  mqtt.publish(topic, payload, true);
+}
+
+// Aktuelle Helligkeit während der Fahrt melden (nicht das Ziel)
+static void publishLevel(uint8_t ch) {
+  const Channel &c = channels[ch];
+  const bool on = c.level > 0.5f;
+  StaticJsonDocument<96> doc;
+  doc["state"] = on ? "ON" : "OFF";
+  doc["brightness"] = (int)lroundf(on ? c.level : 0);
   char payload[96];
   serializeJson(doc, payload, sizeof(payload));
   topicFor(topic, sizeof(topic), ch, "state");
