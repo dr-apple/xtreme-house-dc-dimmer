@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.15"
+#define FW_VERSION "0.2.16"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -382,12 +382,12 @@ static bool jsonStr(JsonObjectConst o, const char *k, char *dst, size_t n) {
 // Setzt alle Felder, die im JSON vorkommen. Leere Passwörter lassen das alte stehen.
 static void applySettings(JsonObjectConst o) {
   if (o.containsKey("ssid") && String(o["ssid"] | "") != String(cfg.ssid)) netChanged = true;
-  if (o.containsKey("ssid")) jsonStr(o, "ssid", cfg.ssid, sizeof(cfg.ssid));
-  if (o.containsKey("wpass") && String(o["wpass"] | "").length()) { jsonStr(o, "wpass", cfg.wpass, sizeof(cfg.wpass)); netChanged = true; }
-  if (o.containsKey("mqttHost")) { jsonStr(o, "mqttHost", cfg.mqttHost, sizeof(cfg.mqttHost)); netChanged = true; }
-  if (o.containsKey("mqttPort")) { cfg.mqttPort = constrain(o["mqttPort"].as<int>(), 1, 65535); netChanged = true; }
-  if (o.containsKey("mqttUser")) { jsonStr(o, "mqttUser", cfg.mqttUser, sizeof(cfg.mqttUser)); netChanged = true; }
-  if (o.containsKey("mqttPass") && String(o["mqttPass"] | "").length()) { jsonStr(o, "mqttPass", cfg.mqttPass, sizeof(cfg.mqttPass)); netChanged = true; }
+  if (o.containsKey("ssid")) { if (String(cfg.ssid) != String(o["ssid"] | "")) netChanged = true; jsonStr(o, "ssid", cfg.ssid, sizeof(cfg.ssid)); }
+  if (o.containsKey("wpass") && String(o["wpass"] | "").length()) { if (String(cfg.wpass) != String(o["wpass"] | "")) netChanged = true; jsonStr(o, "wpass", cfg.wpass, sizeof(cfg.wpass)); }
+  if (o.containsKey("mqttHost")) { if (String(cfg.mqttHost) != String(o["mqttHost"] | "")) netChanged = true; jsonStr(o, "mqttHost", cfg.mqttHost, sizeof(cfg.mqttHost)); }
+  if (o.containsKey("mqttPort")) { const uint16_t p = constrain(o["mqttPort"].as<int>(), 1, 65535); if (p != cfg.mqttPort) netChanged = true; cfg.mqttPort = p; }
+  if (o.containsKey("mqttUser")) { if (String(cfg.mqttUser) != String(o["mqttUser"] | "")) netChanged = true; jsonStr(o, "mqttUser", cfg.mqttUser, sizeof(cfg.mqttUser)); }
+  if (o.containsKey("mqttPass") && String(o["mqttPass"] | "").length()) { if (String(cfg.mqttPass) != String(o["mqttPass"] | "")) netChanged = true; jsonStr(o, "mqttPass", cfg.mqttPass, sizeof(cfg.mqttPass)); }
   if (o.containsKey("name")) jsonStr(o, "name", cfg.name, sizeof(cfg.name));
   if (o.containsKey("room")) jsonStr(o, "room", cfg.room, sizeof(cfg.room));
   if (o.containsKey("minPct")) cfg.minPct = constrain(o["minPct"].as<int>(), 0, 99);
