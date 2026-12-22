@@ -10,7 +10,7 @@ static const char XH_P_LOGO[] PROGMEM = R"HTML(<img class="logo" alt="" src="dat
 static const char XH_P_DEVJS[] PROGMEM = R"HTML(
 var DEV_VIEWS=["steuerung","status","einst"];
 var TXD={
-de:{konfig:"Konfiguration",version:"Version",ip:"IP-Adresse",signal:"Signal",mqttStatus:"MQTT",verbunden:"Verbunden",getrennt:"Getrennt",steuerung:"Steuerung",testTitel:"Alle Kanäle testen",testHinweis:"Schaltet alle Schaltkanäle gleichzeitig ein oder aus.",testAn:"Alle einschalten",testAus:"Alle ausschalten",testSeq:"Testmodus: nacheinander ein, dann rückwärts aus (1 s Pause)",testWarn:"Achtung: Alle Schaltkanäle werden gleichzeitig geschaltet. Angeschlossene Geräte reagieren sofort. Wirklich fortfahren?",testSeqWarn:"Achtung: Die Kanäle werden nacheinander eingeschaltet (1 s Pause) und danach rückwärts wieder ausgeschaltet. Angeschlossene Geräte reagieren dabei. Wirklich starten?",kanal:"Kanal",kanaele:"Kanäle",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicherheit",
+de:{nameHint:"Der Gerätename ist die eindeutige Kennung für MQTT und HA. Ändert sich der Name, startet das Gerät neu. Die Kanäle sind eigene Geräte, die den Raum des Geräts übernehmen, solange kein eigener Raum gesetzt ist.",konfig:"Konfiguration",version:"Version",ip:"IP-Adresse",signal:"Signal",mqttStatus:"MQTT",verbunden:"Verbunden",getrennt:"Getrennt",steuerung:"Steuerung",testTitel:"Alle Kanäle testen",testHinweis:"Schaltet alle Schaltkanäle gleichzeitig ein oder aus.",testAn:"Alle einschalten",testAus:"Alle ausschalten",testSeq:"Testmodus: nacheinander ein, dann rückwärts aus (1 s Pause)",testWarn:"Achtung: Alle Schaltkanäle werden gleichzeitig geschaltet. Angeschlossene Geräte reagieren sofort. Wirklich fortfahren?",testSeqWarn:"Achtung: Die Kanäle werden nacheinander eingeschaltet (1 s Pause) und danach rückwärts wieder ausgeschaltet. Angeschlossene Geräte reagieren dabei. Wirklich starten?",kanal:"Kanal",kanaele:"Kanäle",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicherheit",
  wlan:"WLAN (SSID)",wlanpass:"WLAN-Passwort",mqtthost:"MQTT-Broker",mqttport:"MQTT-Port",mqttuser:"MQTT-Benutzer",mqttpass:"MQTT-Passwort",
  devname:"Gerätename",room:"Raum",minpct:"Dimmbereich min. (%)",maxpct:"Dimmbereich max. (%)",res:"Auflösung (Schritte)",
  trans:"Standard-Übergang (s)",restore:"Nach Neustart",reconnect:"WLAN- oder MQTT-Änderungen wirken nach einem Neustart.",
@@ -18,7 +18,7 @@ de:{konfig:"Konfiguration",version:"Version",ip:"IP-Adresse",signal:"Signal",mqt
  newpass:"Neues Passwort",setpw:"Passwort setzen",clearpw:"Passwort entfernen",pwHint:"Mindestens 8 Zeichen. Zum Entfernen den Knopf darunter nutzen.",
  pwset:"Passwort gesetzt.",pwclr:"Passwort entfernt.",pwKurz:"Das Passwort braucht mindestens 8 Zeichen.",
  chDev:"Gerät",room_ch:"Raum",name:"Name",on:"An",off:"Aus",last:"Letzter Stand",none:"Aus lassen"},
-en:{steuerung:"Control",testTitel:"Test all channels",testHinweis:"Switches all channels on or off at once.",testAn:"Switch all on",testAus:"Switch all off",testSeq:"Test mode: switch on one after another, then off in reverse (1 s pause)",testWarn:"Warning: all channels are switched at once. Connected devices react immediately. Continue?",testSeqWarn:"Warning: channels are switched on one after another (1 s pause) and then off in reverse. Connected devices react. Start?",kanal:"Channel",kanaele:"Channels",netz:"Network",geraet:"Device",dimmer:"Dimmer",sicher:"Security",
+en:{nameHint:"The device name is the unique id for MQTT and HA. Changing it restarts the device. Channels are separate devices and take the room of the device, as long as they have no own room.",steuerung:"Control",testTitel:"Test all channels",testHinweis:"Switches all channels on or off at once.",testAn:"Switch all on",testAus:"Switch all off",testSeq:"Test mode: switch on one after another, then off in reverse (1 s pause)",testWarn:"Warning: all channels are switched at once. Connected devices react immediately. Continue?",testSeqWarn:"Warning: channels are switched on one after another (1 s pause) and then off in reverse. Connected devices react. Start?",kanal:"Channel",kanaele:"Channels",netz:"Network",geraet:"Device",dimmer:"Dimmer",sicher:"Security",
  wlan:"Wi-Fi (SSID)",wlanpass:"Wi-Fi password",mqtthost:"MQTT broker",mqttport:"MQTT port",mqttuser:"MQTT user",mqttpass:"MQTT password",
  devname:"Device name",room:"Room",minpct:"Dim range min (%)",maxpct:"Dim range max (%)",res:"Resolution (steps)",
  trans:"Default transition (s)",restore:"After reboot",reconnect:"Wi-Fi or MQTT changes take effect after a reboot.",
@@ -140,11 +140,11 @@ function saveNames(){
 function devEinstCards(){
   var sel=function(id,opts){return '<select id="'+id+'">'+opts+'</select>';};
   return card(t("konfig"),
-      '<div class="fields">'+
+      '<div class="card"><div class="fields">'+
       '<div><label for="devName">'+esc(t("devname"))+'</label><input id="devName" type="text" maxlength="31"></div>'+
       '<div><label for="room">'+esc(t("room"))+'</label><input id="room" type="text" maxlength="23"></div>'+
-      '</div>'+
-      '<div id="chNamesBody"></div><div class="btns"><button class="btn sec" id="saveNames" type="button">'+esc(t("saveNames"))+'</button></div>'+
+      '</div><p class="hint">'+esc(t("nameHint"))+'</p></div>'+
+      '<div id="chNamesBody"></div>'+
       '<div class="fields" style="margin-top:14px">'+
       '<div><label for="minPct">'+esc(t("minpct"))+'</label><input id="minPct" type="number" inputmode="numeric" min="0" max="99"></div>'+
       '<div><label for="maxPct">'+esc(t("maxpct"))+'</label><input id="maxPct" type="number" inputmode="numeric" min="1" max="100"></div>'+
@@ -176,7 +176,7 @@ function loadConfig(){
     $("res").value=c.res; $("trans").value=c.trans; $("restore").value=c.restore;
     var box=$("chNamesBody"); box.innerHTML="";
     (c.ch||[]).forEach(function(n,i){
-      var d=document.createElement("div"); d.className="card chn";
+      var d=document.createElement("div"); d.className="card chan chn";
       d.innerHTML='<div class="chan-head"><div class="num">'+(i+1)+'</div><div class="kind" style="flex:1">'+esc(t("kanal"))+' '+(i+1)+'</div></div>'+
         '<div class="fields">'+
           '<div><label>'+esc(t("chDev"))+'</label><input type="text" maxlength="23" data-k="name" value="'+esc(n.name)+'"></div>'+
@@ -211,7 +211,8 @@ function clearPw(){
 
 document.addEventListener("click",function(e){
   var id=e.target.id;
-  if(id==="saveCfg"||id==="saveNet")saveConfig();
+  if(id==="saveCfg"){saveConfig();setTimeout(saveNames,400);}
+  else if(id==="saveNet")saveConfig();
   else if(id==="saveNames")saveNames();
   else if(id==="pwSet")setPw();
   else if(id==="pwClr")clearPw();
