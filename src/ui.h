@@ -10,7 +10,7 @@ static const char XH_P_LOGO[] PROGMEM = R"HTML(<img class="logo" alt="" src="dat
 static const char XH_P_DEVJS[] PROGMEM = R"HTML(
 var DEV_VIEWS=["steuerung","status","einst"];
 var TXD={
-de:{nameHint:"Der Gerätename ist die eindeutige Kennung für MQTT und HA. Ändert sich der Name, startet das Gerät neu. Die Kanäle sind eigene Geräte, die den Raum des Geräts übernehmen, solange kein eigener Raum gesetzt ist.",konfig:"Konfiguration",version:"Version",ip:"IP-Adresse",signal:"Signal",mqttStatus:"MQTT",verbunden:"Verbunden",getrennt:"Getrennt",steuerung:"Steuerung",testTitel:"Alle Kanäle testen",testHinweis:"Schaltet alle Schaltkanäle gleichzeitig ein oder aus.",testAn:"Alle einschalten",testAus:"Alle ausschalten",testSeq:"Testmodus: nacheinander ein, dann rückwärts aus (1 s Pause)",testWarn:"Achtung: Alle Schaltkanäle werden gleichzeitig geschaltet. Angeschlossene Geräte reagieren sofort. Wirklich fortfahren?",testSeqWarn:"Achtung: Die Kanäle werden nacheinander eingeschaltet (1 s Pause) und danach rückwärts wieder ausgeschaltet. Angeschlossene Geräte reagieren dabei. Wirklich starten?",kanal:"Kanal",kanaele:"Kanäle",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicherheit",
+de:{wlan1:"WLAN",mqttsrv:"MQTT-Server",nameHint:"Der Gerätename ist die eindeutige Kennung für MQTT und HA. Ändert sich der Name, startet das Gerät neu. Die Kanäle sind eigene Geräte, die den Raum des Geräts übernehmen, solange kein eigener Raum gesetzt ist.",konfig:"Konfiguration",version:"Version",ip:"IP-Adresse",signal:"Signal",mqttStatus:"MQTT",verbunden:"Verbunden",getrennt:"Getrennt",steuerung:"Steuerung",testTitel:"Alle Kanäle testen",testHinweis:"Schaltet alle Schaltkanäle gleichzeitig ein oder aus.",testAn:"Alle einschalten",testAus:"Alle ausschalten",testSeq:"Testmodus: nacheinander ein, dann rückwärts aus (1 s Pause)",testWarn:"Achtung: Alle Schaltkanäle werden gleichzeitig geschaltet. Angeschlossene Geräte reagieren sofort. Wirklich fortfahren?",testSeqWarn:"Achtung: Die Kanäle werden nacheinander eingeschaltet (1 s Pause) und danach rückwärts wieder ausgeschaltet. Angeschlossene Geräte reagieren dabei. Wirklich starten?",kanal:"Kanal",kanaele:"Kanäle",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicherheit",
  wlan:"WLAN (SSID)",wlanpass:"WLAN-Passwort",mqtthost:"MQTT-Broker",mqttport:"MQTT-Port",mqttuser:"MQTT-Benutzer",mqttpass:"MQTT-Passwort",
  devname:"Gerätename",room:"Raum",minpct:"Dimmbereich min. (%)",maxpct:"Dimmbereich max. (%)",res:"Auflösung (Schritte)",
  trans:"Standard-Übergang (s)",restore:"Nach Neustart",reconnect:"WLAN- oder MQTT-Änderungen wirken nach einem Neustart.",
@@ -18,7 +18,7 @@ de:{nameHint:"Der Gerätename ist die eindeutige Kennung für MQTT und HA. Ände
  newpass:"Neues Passwort",setpw:"Passwort setzen",clearpw:"Passwort entfernen",pwHint:"Mindestens 8 Zeichen. Zum Entfernen den Knopf darunter nutzen.",
  pwset:"Passwort gesetzt.",pwclr:"Passwort entfernt.",pwKurz:"Das Passwort braucht mindestens 8 Zeichen.",
  chDev:"Gerät",room_ch:"Raum",name:"Name",on:"An",off:"Aus",last:"Letzter Stand",none:"Aus lassen"},
-en:{nameHint:"The device name is the unique id for MQTT and HA. Changing it restarts the device. Channels are separate devices and take the room of the device, as long as they have no own room.",steuerung:"Control",testTitel:"Test all channels",testHinweis:"Switches all channels on or off at once.",testAn:"Switch all on",testAus:"Switch all off",testSeq:"Test mode: switch on one after another, then off in reverse (1 s pause)",testWarn:"Warning: all channels are switched at once. Connected devices react immediately. Continue?",testSeqWarn:"Warning: channels are switched on one after another (1 s pause) and then off in reverse. Connected devices react. Start?",kanal:"Channel",kanaele:"Channels",netz:"Network",geraet:"Device",dimmer:"Dimmer",sicher:"Security",
+en:{wlan1:"Wi-Fi",mqttsrv:"MQTT server",nameHint:"The device name is the unique id for MQTT and HA. Changing it restarts the device. Channels are separate devices and take the room of the device, as long as they have no own room.",steuerung:"Control",testTitel:"Test all channels",testHinweis:"Switches all channels on or off at once.",testAn:"Switch all on",testAus:"Switch all off",testSeq:"Test mode: switch on one after another, then off in reverse (1 s pause)",testWarn:"Warning: all channels are switched at once. Connected devices react immediately. Continue?",testSeqWarn:"Warning: channels are switched on one after another (1 s pause) and then off in reverse. Connected devices react. Start?",kanal:"Channel",kanaele:"Channels",netz:"Network",geraet:"Device",dimmer:"Dimmer",sicher:"Security",
  wlan:"Wi-Fi (SSID)",wlanpass:"Wi-Fi password",mqtthost:"MQTT broker",mqttport:"MQTT port",mqttuser:"MQTT user",mqttpass:"MQTT password",
  devname:"Device name",room:"Room",minpct:"Dim range min (%)",maxpct:"Dim range max (%)",res:"Resolution (steps)",
  trans:"Default transition (s)",restore:"After reboot",reconnect:"Wi-Fi or MQTT changes take effect after a reboot.",
@@ -153,13 +153,16 @@ function devEinstCards(){
       '<div class="wide"><label for="restore">'+esc(t("restore"))+'</label>'+sel("restore",'<option value="0">'+esc(t("none"))+'</option><option value="1">'+esc(t("last"))+'</option>')+'</div>'+
       '</div><div class="btns"><button class="btn" id="saveCfg" type="button">'+esc(t("saveCfg"))+'</button></div>',true)+
     card(t("netz"),
-      '<div class="fields">'+
+      '<div class="section"><h2>'+esc(t("wlan1"))+'</h2><div class="card"><div class="fields">'+
       '<div><label for="ssid">'+esc(t("wlan"))+'</label><input id="ssid" type="text" autocomplete="off"></div>'+
       '<div><label for="wpass">'+esc(t("wlanpass"))+'</label><input id="wpass" type="password" autocomplete="new-password" placeholder="••••••"></div>'+
+      '</div></div></div>'+
+      '<div class="section"><h2>'+esc(t("mqttsrv"))+'</h2><div class="card"><div class="fields">'+
       '<div><label for="mqttHost">'+esc(t("mqtthost"))+'</label><input id="mqttHost" type="text" autocomplete="off"></div>'+
       '<div><label for="mqttPort">'+esc(t("mqttport"))+'</label><input id="mqttPort" type="number" inputmode="numeric" min="1" max="65535"></div>'+
       '<div><label for="mqttUser">'+esc(t("mqttuser"))+'</label><input id="mqttUser" type="text" autocomplete="off"></div>'+
       '<div><label for="mqttPass">'+esc(t("mqttpass"))+'</label><input id="mqttPass" type="password" autocomplete="new-password" placeholder="••••••"></div>'+
+      '</div></div></div>'+
       '</div><p class="hint">'+esc(t("reconnect"))+'</p>'+
       '<div class="btns"><button class="btn" id="saveNet" type="button">'+esc(t("saveCfg"))+'</button></div>'+
       '<div class="fields" style="margin-top:14px"><div class="wide"><label for="newPw">'+esc(t("newpass"))+'</label>'+
