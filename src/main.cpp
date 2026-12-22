@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.19"
+#define FW_VERSION "0.2.20"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -325,7 +325,7 @@ static void publishDiscovery(uint8_t ch) {
 }
 
 static void publishRebootButton() {
-  const String p = xhRebootDiscoveryPayload(uid, cfg.name, "DC-Dimmer 16 Kanal (D1 mini)", cfg.room);
+  const String p = xhRebootDiscoveryPayload(uid, cfg.name, "DC-Dimmer 16 Kanal (D1 mini)", cfg.room, FW_VERSION);
   mqtt.publish(xhRebootDiscoveryTopic(uid).c_str(), p.c_str(), true);
 }
 
