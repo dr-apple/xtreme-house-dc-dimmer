@@ -149,7 +149,7 @@ function devEinstCards(){
       '<div><label for="minPct">'+esc(t("minpct"))+'</label><input id="minPct" type="number" inputmode="numeric" min="0" max="99"></div>'+
       '<div><label for="maxPct">'+esc(t("maxpct"))+'</label><input id="maxPct" type="number" inputmode="numeric" min="1" max="100"></div>'+
       '<div><label for="res">'+esc(t("res"))+'</label>'+sel("res",'<option value="0">100</option><option value="1">255</option><option value="2">4096</option>')+'</div>'+
-      '<div><label for="trans">'+esc(t("trans"))+'</label><input id="trans" type="number" inputmode="decimal" min="0" max="600" step="0.1"></div>'+
+      '<div><label for="trans">'+esc(t("trans"))+'</label><input id="trans" type="number" inputmode="decimal" min="0" max="60" step="0.1"></div>'+
       '<div class="wide"><label for="restore">'+esc(t("restore"))+'</label>'+sel("restore",'<option value="0">'+esc(t("none"))+'</option><option value="1">'+esc(t("last"))+'</option>')+'</div>'+
       '</div><div class="btns"><button class="btn" id="saveCfg" type="button">'+esc(t("saveCfg"))+'</button></div>',false)+
     card(t("netz"),

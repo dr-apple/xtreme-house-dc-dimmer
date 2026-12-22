@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.20"
+#define FW_VERSION "0.2.21"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -135,7 +135,10 @@ struct Channel {
   float target;    // Zielhelligkeit 0..255
   float rate;      // Änderung pro ms
   uint16_t lastDuty;
-  float lastPub;   // zuletzt während einer Fahrt gemeldete Helligkeit
+  float lastPub;   // zuletzt gemeldete Helligkeit
+  float rep;       // Helligkeit, die an Home Assistant gemeldet wird
+  float repRate;   // 0 = rep folgt level, sonst eigene Änderung pro ms (kleine Schritte)
+  uint32_t pubAt;  // Zeitpunkt der letzten Meldung
 };
 static Channel channels[CHANNELS];
 static float lastBrightness[CHANNELS];
@@ -207,9 +210,27 @@ static uint16_t levelToDuty(float level) {
 }
 
 // ---------- Fading ----------
-static void setTarget(uint8_t ch, float target, uint16_t transitionMs) {
+// Kleine Schritte (Dimmen per Tastendruck) meldet das Gerät zügig bis zum Ziel. Sonst rechnet
+// Home Assistant den nächsten relativen Schritt vom nachlaufenden Zwischenwert und dimmt zu langsam.
+static const float SMALL_STEP = 13.0f;         // ca. 5 % von 255
+static const float SMALL_REPORT_MS = 200.0f;
+static const uint32_t SMALL_MAX_TRANS_MS = 3000;
+
+static void setTarget(uint8_t ch, float target, uint32_t transitionMs) {
   Channel &c = channels[ch];
+  const float old = c.target;
   c.target = target;
+  if (transitionMs == 0) {
+    c.rep = target;
+    c.repRate = 0;
+  } else if (target != old) {
+    if (target > 0 && old > 0 && fabsf(target - old) <= SMALL_STEP && transitionMs <= SMALL_MAX_TRANS_MS) {
+      c.repRate = fabsf(target - c.rep) / SMALL_REPORT_MS;
+    } else {
+      c.rep = c.level;
+      c.repRate = 0;
+    }
+  }
   if (transitionMs == 0) {
     c.level = c.target;
     c.rate = 0;
@@ -224,10 +245,12 @@ static void setTarget(uint8_t ch, float target, uint16_t transitionMs) {
   markDirty();
 }
 
-static void publishLevel(uint8_t ch);
+static void publishState(uint8_t ch);
 
 // Meldeschritt während einer Fahrt: 1 % der Helligkeit (2,55 von 255)
 static const float LIVE_STEP = 2.55f;
+// Mindestabstand der Meldungen je Kanal, damit schnelle Fahrten MQTT nicht fluten
+static const uint32_t LIVE_MIN_MS = 50;
 
 static void fadeTick() {
   const unsigned long now = millis();
@@ -240,11 +263,18 @@ static void fadeTick() {
       if (c.level < c.target) c.level = fminf(c.target, c.level + step);
       else                    c.level = fmaxf(c.target, c.level - step);
       if (c.rate == 0) c.level = c.target;
-      // Während der Fahrt im 1-%-Raster an Home Assistant melden, damit der Verlauf sichtbar ist
-      if (fabsf(c.level - c.lastPub) >= LIVE_STEP) {
-        c.lastPub = c.level;
-        publishLevel(ch);
+    }
+    if (c.target > 0) {
+      if (c.repRate > 0) {
+        const float step = c.repRate * dt;
+        c.rep = c.rep < c.target ? fminf(c.target, c.rep + step) : fmaxf(c.target, c.rep - step);
+        if (c.level == c.target && c.rep == c.target) c.repRate = 0;
+      } else {
+        c.rep = c.level;
       }
+      // Während der Fahrt im 1-%-Raster melden, am Ende immer den genauen Zielwert
+      const bool done = c.rep == c.target && c.lastPub != c.target;
+      if (done || (fabsf(c.rep - c.lastPub) >= LIVE_STEP && now - c.pubAt >= LIVE_MIN_MS)) publishState(ch);
     }
     const uint16_t duty = levelToDuty(c.level);
     if (duty != c.lastDuty) {
@@ -259,25 +289,15 @@ static void topicFor(char *buf, size_t len, uint8_t ch, const char *suffix) {
   snprintf(buf, len, "xhdc/%s/ch%02u/%s", uid, ch + 1, suffix);
 }
 
+// Ein/Aus folgt dem Ziel (kein Flackern beim Ausblenden), die Helligkeit dem gemeldeten Verlauf
 static void publishState(uint8_t ch) {
-  const Channel &c = channels[ch];
+  Channel &c = channels[ch];
+  c.lastPub = c.rep;
+  c.pubAt = millis();
   const bool on = c.target > 0;
   StaticJsonDocument<96> doc;
   doc["state"] = on ? "ON" : "OFF";
-  doc["brightness"] = (int)lroundf(on ? c.target : 0);
-  char payload[96];
-  serializeJson(doc, payload, sizeof(payload));
-  topicFor(topic, sizeof(topic), ch, "state");
-  mqtt.publish(topic, payload, true);
-}
-
-// Aktuelle Helligkeit während der Fahrt melden (nicht das Ziel)
-static void publishLevel(uint8_t ch) {
-  const Channel &c = channels[ch];
-  const bool on = c.level > 0.5f;
-  StaticJsonDocument<96> doc;
-  doc["state"] = on ? "ON" : "OFF";
-  doc["brightness"] = (int)lroundf(on ? c.level : 0);
+  doc["brightness"] = on ? max(1, (int)lroundf(c.rep)) : 0;
   char payload[96];
   serializeJson(doc, payload, sizeof(payload));
   topicFor(topic, sizeof(topic), ch, "state");
@@ -333,10 +353,10 @@ static void handleCommand(uint8_t ch, const char *payload) {
   StaticJsonDocument<192> doc;
   if (deserializeJson(doc, payload)) return;
 
-  uint16_t transitionMs = cfg.transMs;
+  uint32_t transitionMs = cfg.transMs;
   if (doc.containsKey("transition")) {
     const float s = doc["transition"].as<float>();
-    if (s >= 0 && s <= 600) transitionMs = (uint16_t)(s * 1000.0f);
+    if (s >= 0 && s <= 600) transitionMs = (uint32_t)(s * 1000.0f);
   }
 
   const char *state = doc["state"] | "";
@@ -424,7 +444,7 @@ static void applySettings(JsonObjectConst o) {
   if (o.containsKey("res")) cfg.res = constrain(o["res"].as<int>(), 0, 2);
   if (o.containsKey("trans")) {
     const float s = o["trans"].as<float>();
-    if (s >= 0 && s <= 600) cfg.transMs = (uint16_t)(s * 1000.0f);
+    cfg.transMs = (uint16_t)(constrain(s, 0.0f, 60.0f) * 1000.0f);  // 16 Bit im EEPROM
   }
   if (o.containsKey("restore")) cfg.restore = o["restore"].as<int>() ? 1 : 0;
   if (o.containsKey("chNames") && o["chNames"].is<JsonArrayConst>()) {
@@ -724,7 +744,7 @@ void setup() {
 
   EEPROM.begin(EEPROM_SIZE);
   loadCfg();
-  for (uint8_t ch = 0; ch < CHANNELS; ch++) channels[ch] = {0, 0, 0, 0};
+  for (uint8_t ch = 0; ch < CHANNELS; ch++) channels[ch] = {};
 
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(400000);
