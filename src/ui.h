@@ -151,7 +151,7 @@ function devEinstCards(){
       '<div><label for="res">'+esc(t("res"))+'</label>'+sel("res",'<option value="0">100</option><option value="1">255</option><option value="2">4096</option>')+'</div>'+
       '<div><label for="trans">'+esc(t("trans"))+'</label><input id="trans" type="number" inputmode="decimal" min="0" max="600" step="0.1"></div>'+
       '<div class="wide"><label for="restore">'+esc(t("restore"))+'</label>'+sel("restore",'<option value="0">'+esc(t("none"))+'</option><option value="1">'+esc(t("last"))+'</option>')+'</div>'+
-      '</div><div class="btns"><button class="btn" id="saveCfg" type="button">'+esc(t("saveCfg"))+'</button></div>',true)+
+      '</div><div class="btns"><button class="btn" id="saveCfg" type="button">'+esc(t("saveCfg"))+'</button></div>',false)+
     card(t("netz"),
       '<div class="section"><h2>'+esc(t("wlan1"))+'</h2><div class="card"><div class="fields">'+
       '<div><label for="ssid">'+esc(t("wlan"))+'</label><input id="ssid" type="text" autocomplete="off"></div>'+
@@ -168,7 +168,7 @@ function devEinstCards(){
       '<div class="fields" style="margin-top:14px"><div class="wide"><label for="newPw">'+esc(t("newpass"))+'</label>'+
       '<input id="newPw" type="password" autocomplete="new-password" placeholder="'+esc(t("pwHint"))+'"></div></div>'+
       '<div class="btns"><button class="btn" id="pwSet" type="button">'+esc(t("setpw"))+'</button>'+
-      '<button class="btn bad" id="pwClr" type="button">'+esc(t("clearpw"))+'</button></div>',true);
+      '<button class="btn bad" id="pwClr" type="button">'+esc(t("clearpw"))+'</button></div>',false);
 }
 function devEinstAfter(){ loadConfig(); }
 
