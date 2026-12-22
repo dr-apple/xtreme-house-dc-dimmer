@@ -17,7 +17,7 @@ static const char XH_P_LOGO[] PROGMEM = R"HTML(<img class="logo" alt="" src="dat
 static const char XH_P_DEVJS[] PROGMEM = R"HTML(
 var DEV_VIEWS=["status","einst"];
 var TXD={
-de:{kanal:"Kanal",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicherheit",
+de:{kanal:"Kanal",kanaele:"Kanäle",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicherheit",
  wlan:"WLAN (SSID)",wlanpass:"WLAN-Passwort",mqtthost:"MQTT-Broker",mqttport:"MQTT-Port",mqttuser:"MQTT-Benutzer",mqttpass:"MQTT-Passwort",
  devname:"Gerätename",room:"Raum",minpct:"Dimmbereich min. (%)",maxpct:"Dimmbereich max. (%)",res:"Auflösung (Schritte)",
  trans:"Standard-Übergang (s)",restore:"Nach Neustart",reconnect:"WLAN- oder MQTT-Änderungen wirken nach einem Neustart.",
@@ -25,7 +25,7 @@ de:{kanal:"Kanal",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicher
  newpass:"Neues Passwort",setpw:"Passwort setzen",clearpw:"Passwort entfernen",pwHint:"Mindestens 8 Zeichen. Zum Entfernen den Knopf darunter nutzen.",
  pwset:"Passwort gesetzt.",pwclr:"Passwort entfernt.",pwKurz:"Das Passwort braucht mindestens 8 Zeichen.",
  chDev:"Gerät",room_ch:"Raum",name:"Name",on:"An",off:"Aus",last:"Letzter Stand",none:"Aus lassen"},
-en:{kanal:"Channel",netz:"Network",geraet:"Device",dimmer:"Dimmer",sicher:"Security",
+en:{kanal:"Channel",kanaele:"Channels",netz:"Network",geraet:"Device",dimmer:"Dimmer",sicher:"Security",
  wlan:"Wi-Fi (SSID)",wlanpass:"Wi-Fi password",mqtthost:"MQTT broker",mqttport:"MQTT port",mqttuser:"MQTT user",mqttpass:"MQTT password",
  devname:"Device name",room:"Room",minpct:"Dim range min (%)",maxpct:"Dim range max (%)",res:"Resolution (steps)",
  trans:"Default transition (s)",restore:"After reboot",reconnect:"Wi-Fi or MQTT changes take effect after a reboot.",
@@ -41,7 +41,7 @@ function devRender(v){
 
 function renderStatus(){
   $("view").innerHTML='<h1>'+esc(t("status"))+'</h1><div class="card"><div class="info" id="info"></div>'+
-    '<div id="chs"></div><div class="btns"><button class="btn" id="saveNames" type="button">'+esc(t("saveNames"))+'</button></div></div>';
+    '<div id="chs"></div></div>';
   loadState();
   setTimer(loadState,5000);
 }
@@ -58,10 +58,6 @@ function loadState(){
       for(var i=0;i<s.ch.length;i++){
         var d=document.createElement("div"); d.className="card chan";
         d.innerHTML='<div class="chan-head"><div class="num">'+(i+1)+'</div><div class="kind" style="flex:1">'+esc(t("kanal"))+' '+(i+1)+'</div></div>'+
-          '<div class="fields">'+
-            '<div><label>'+esc(t("chDev"))+'</label><input type="text" maxlength="23" data-k="name"></div>'+
-            '<div><label>'+esc(t("room_ch"))+'</label><input type="text" maxlength="23" data-k="room"></div>'+
-          '</div>'+
           '<div class="ctl">'+
             '<button class="pill" data-k="btn" type="button"></button>'+
             '<input type="range" min="0" max="255" data-k="bri" aria-label="'+esc(t("name"))+' '+(i+1)+'">'+
@@ -77,9 +73,6 @@ function loadState(){
     s.ch.forEach(function(c,i){
       var r=rows[i]; if(!r) return;
       var ae=document.activeElement;
-      var nm=r.querySelector('[data-k="name"]'), rm=r.querySelector('[data-k="room"]');
-      if(nm!==ae) nm.value=c.name;
-      if(rm!==ae) rm.value=c.room||"";
       var pill=r.querySelector('[data-k="btn"]');
       pill.textContent=c.on?t("off"):t("on");
       pill.classList.toggle("on",!!c.on);
@@ -99,7 +92,7 @@ function chToggle(i){
     .catch(function(){toast(t("fehler"));});
 }
 function saveNames(){
-  var ch=[].map.call(document.querySelectorAll("#chs .chan"),function(r){
+  var ch=[].map.call(document.querySelectorAll("#chNamesBody .chn"),function(r){
     return {name:r.querySelector('[data-k="name"]').value,room:r.querySelector('[data-k="room"]').value};
   });
   api("POST","/api/config",{chNames:ch}).then(function(){toast(t("gespeichert"));})
@@ -109,7 +102,9 @@ function saveNames(){
 // ---------- Einstellungen: gerätespezifische Karten (die gemeinsamen folgen im Core)
 function devEinstCards(){
   var sel=function(id,opts){return '<select id="'+id+'">'+opts+'</select>';};
-  return card(t("netz"),
+  return card(t("kanaele"),
+      '<div id="chNamesBody"></div><div class="btns"><button class="btn" id="saveNames" type="button">'+esc(t("saveNames"))+'</button></div>',true)+
+    card(t("netz"),
       '<div class="fields">'+
       '<div><label for="ssid">'+esc(t("wlan"))+'</label><input id="ssid" type="text" autocomplete="off"></div>'+
       '<div><label for="wpass">'+esc(t("wlanpass"))+'</label><input id="wpass" type="password" autocomplete="new-password" placeholder="••••••"></div>'+
@@ -144,6 +139,16 @@ function loadConfig(){
     $("ssid").value=c.ssid; $("mqttHost").value=c.mqttHost; $("mqttPort").value=c.mqttPort; $("mqttUser").value=c.mqttUser;
     $("devName").value=c.name; $("room").value=c.room; $("minPct").value=c.minPct; $("maxPct").value=c.maxPct;
     $("res").value=c.res; $("trans").value=c.trans; $("restore").value=c.restore;
+    var box=$("chNamesBody"); box.innerHTML="";
+    (c.chNames||[]).forEach(function(n,i){
+      var d=document.createElement("div"); d.className="card chn";
+      d.innerHTML='<div class="chan-head"><div class="num">'+(i+1)+'</div><div class="kind" style="flex:1">'+esc(t("kanal"))+' '+(i+1)+'</div></div>'+
+        '<div class="fields">'+
+          '<div><label>'+esc(t("chDev"))+'</label><input type="text" maxlength="23" data-k="name" value="'+esc(n.name)+'"></div>'+
+          '<div><label>'+esc(t("room_ch"))+'</label><input type="text" maxlength="23" data-k="room" value="'+esc(n.room||"")+'"></div>'+
+        '</div>';
+      box.appendChild(d);
+    });
   }).catch(function(){toast(t("offline"));});
 }
 function saveConfig(){
