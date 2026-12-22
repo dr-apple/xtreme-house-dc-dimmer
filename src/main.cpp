@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.17"
+#define FW_VERSION "0.2.18"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -281,13 +281,17 @@ static void publishDiscovery(uint8_t ch) {
   snprintf(buf, sizeof(buf), "xhdc/%s/availability", uid);
   doc["availability_topic"] = buf;
 
+  // Eigenes HA-Gerät je Kanal (Kennung uid_chNN), wie beim Relais. Das Hauptgerät (uid) bleibt
+  // für Neustart und Firmware bestehen. Sonst findet die Integration keine Kanäle.
   JsonObject dev = doc.createNestedObject("device");
-  dev["identifiers"][0] = uid;
-  dev["name"] = cfg.name;
+  char devId[48];
+  snprintf(devId, sizeof(devId), "%s_ch%02u", uid, ch + 1);
+  dev["identifiers"][0] = devId;
+  dev["name"] = cfg.chName[ch];
   dev["manufacturer"] = "xtreme house";
-  dev["model"] = "DC-Dimmer 16 Kanal (D1 mini)";
+  dev["model"] = "DC-Dimmer Kanal";
   dev["sw_version"] = FW_VERSION;
-  if (cfg.room[0]) dev["suggested_area"] = cfg.room;
+  if (area[0]) dev["suggested_area"] = area;
 
   char payload[800];
   serializeJson(doc, payload, sizeof(payload));
