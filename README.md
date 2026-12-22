@@ -5,7 +5,7 @@
 Custom firmware for a 16-channel DC dimmer on a Wemos D1 mini (ESP8266) with a PCA9685 PWM driver.
 Fading runs in the firmware, Home Assistant finds the 16 lights through MQTT discovery, and everything can also be set up in the web interface.
 
-![Flow: Home Assistant, MQTT and firmware](docs/images/dimmer-ablauf.de.svg)
+![Flow: Home Assistant, MQTT and firmware](docs/images/dimmer-flow.svg)
 
 ## Features
 
@@ -49,17 +49,25 @@ Device status (name, room, version, IP, signal, MQTT connection):
 
 ![Web interface: status](docs/images/web-status.jpg)
 
+*Settings → Configuration*: device name, room and the 16 channels:
+
+![Web interface: channels](docs/images/web-konfiguration.jpg)
+
+Below that: dim range, resolution, default transition and behaviour after a reboot:
+
+![Web interface: dimming settings](docs/images/web-dimmen.jpg)
+
 ### Update the firmware in the web interface
 
 - In the firmware area of the web interface, check for updates and install the latest release from GitHub.
-- Or upload a `firmware.bin` file from a release.
+- Or upload the `xhdc-<version>.bin` file from a release.
 
 ![Web interface: firmware](docs/images/web-firmware.jpg)
 
 ### Update the firmware from the command line
 
 ```bash
-curl -F "firmware=@firmware.bin;type=application/octet-stream" http://192.168.1.147/api/update
+curl -F "firmware=@xhdc-0.2.21.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Expected response: `{"ok":true}`. The device then reboots.
@@ -68,11 +76,15 @@ Expected response: `{"ok":true}`. The device then reboots.
 
 The device appears under *DC-Dimmer* with one light per channel. Each channel is its own device (`uid_chNN`) and can be assigned to a room in Home Assistant.
 
-The device name and room are changed in the web interface under *Settings*. Channel names and rooms are edited in the *Status* tab.
+Device name, channel names and rooms are changed in the web interface under *Settings → Configuration*.
 
 Device details in Home Assistant:
 
-![Home Assistant: device](docs/images/ha-geraet.jpg)
+![Home Assistant: device](docs/images/ha-geraet.png)
+
+A light during a slow fade, Home Assistant shows the current value:
+
+![Home Assistant: light during a fade](docs/images/ha-lampe.png)
 
 ### What Home Assistant can send
 
@@ -89,16 +101,17 @@ A transition sent with a command overrides the default from the web interface.
 
 ## Fading
 
-- Default transition: 1.5 s, adjustable in the web interface.
-- With `transition` from Home Assistant, each command can have its own transition time.
+- Default transition: 1.5 s, adjustable from 0 to 60 s in the web interface.
+- With `transition` from Home Assistant, each command can have its own transition time from 0 to 600 s. Before 0.2.21, values above 65 s overflowed and became too short.
 - After a start all channels are off, unless *After reboot* is set to *Last state*.
 
 ### Live report during a fade
 
-While a fade runs, the device reports the current brightness to Home Assistant whenever it has changed by 1 % (2.55 of 255). The light therefore shows the real curve, not only the target value.
+While a fade runs, the device reports the current brightness to Home Assistant in 1 % steps, at most every 50 ms per channel. The exact target value is always reported at the end.
 
-- The report only happens during a fade with a transition. A command with transition 0 jumps straight to the target.
-- Use `transition` from Home Assistant to get a visible curve, for example for a long press.
+- **Transition 0:** the light jumps straight to the target, with a single report.
+- **Turning off:** Home Assistant shows *off* at once, even while the light is still fading out.
+- **Small steps up to 5 %**, as when dimming with a held button: the value is reported up to the target within 0.2 s, so Home Assistant calculates the next step from the right value.
 
 **Note:** The transition set in the web interface applies only to commands without their own value. A command sent through the HTTP API (`/api/ch`) always uses the transition from the configuration.
 
@@ -111,6 +124,7 @@ The device uses topics under `xhdc/<uid>/`:
 | `xhdc/<uid>/chNN/state` | `ON`/`OFF` state and `brightness` (0–255), retained |
 | `xhdc/<uid>/chNN/set` | Command from Home Assistant, JSON with `state` and/or `brightness` and `transition` |
 | `xhdc/<uid>/availability` | Online/offline status of the device |
+| `<uid>/reboot/set` | Command `PRESS` reboots the device |
 | `homeassistant/…` | MQTT discovery, sent at startup |
 
 `NN` is the channel number with two digits (`01` to `16`). `<uid>` is the device ID derived from the MAC address.
@@ -121,7 +135,7 @@ The device uses topics under `xhdc/<uid>/`:
 |---|---|---|
 | `/api/state` | GET | Device state, channels and brightness |
 | `/api/config` | GET / POST | Read and save the configuration |
-| `/api/ch` | POST | Set a channel, e.g. `{"ch":0,"brightness":128}`. Channels count from **0** |
+| `/api/ch` | POST | Set a channel, e.g. `{"ch":0,"brightness":128}` or `{"ch":0,"on":false}`. Channels count from **0** |
 | `/api/update/check` | POST | Check for new firmware versions |
 | `/api/update/info` | GET | Status of the update check |
 | `/api/update` | POST | Upload a firmware file (`firmware=@…`) |

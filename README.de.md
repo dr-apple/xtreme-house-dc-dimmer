@@ -49,17 +49,25 @@ Gerätestatus (Name, Raum, Version, IP, Signal, MQTT-Verbindung):
 
 ![Weboberfläche: Status](docs/images/web-status.jpg)
 
+*Einstellungen → Konfiguration*: Gerätename, Raum und die 16 Kanäle:
+
+![Weboberfläche: Kanäle](docs/images/web-konfiguration.jpg)
+
+Darunter Dimmbereich, Auflösung, Standard-Übergang und Verhalten nach einem Neustart:
+
+![Weboberfläche: Dimm-Einstellungen](docs/images/web-dimmen.jpg)
+
 ### Firmware über die Weboberfläche aktualisieren
 
 - Im Firmware-Bereich der Weboberfläche auf Updates prüfen und die neueste Version aus den GitHub-Releases einspielen.
-- Oder eine `.bin`-Datei hochladen (`firmware.bin` aus dem Release).
+- Oder eine `.bin`-Datei hochladen (`xhdc-<Version>.bin` aus dem Release).
 
 ![Weboberfläche: Firmware](docs/images/web-firmware.jpg)
 
 ### Firmware per Kommandozeile aktualisieren
 
 ```bash
-curl -F "firmware=@firmware.bin;type=application/octet-stream" http://192.168.1.147/api/update
+curl -F "firmware=@xhdc-0.2.21.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Erwartete Antwort: `{"ok":true}`. Danach startet das Gerät neu.
@@ -68,11 +76,15 @@ Erwartete Antwort: `{"ok":true}`. Danach startet das Gerät neu.
 
 Das Gerät erscheint unter *DC-Dimmer* mit einem Licht pro Kanal. Jeder Kanal ist ein eigenes Gerät (`uid_chNN`), das sich in Home Assistant einem Raum zuordnen lässt.
 
-Gerätename und Raum lassen sich in der Weboberfläche unter *Einstellungen* ändern; Kanalnamen und Räume werden im Reiter *Status* bearbeitet.
+Gerätename, Kanalnamen und Räume änderst du in der Weboberfläche unter *Einstellungen → Konfiguration*.
 
 Gerätedetails in Home Assistant:
 
-![Home Assistant: Gerät](docs/images/ha-geraet.jpg)
+![Home Assistant: Gerät](docs/images/ha-geraet.png)
+
+Eine Lampe während einer langsamen Fahrt, Home Assistant zeigt den aktuellen Wert:
+
+![Home Assistant: Lampe während der Fahrt](docs/images/ha-lampe.png)
 
 ### Was Home Assistant senden kann
 
@@ -89,16 +101,17 @@ Die Übergangszeit eines Befehls überschreibt den Standardwert aus der Weboberf
 
 ## Fading
 
-- Standard-Übergang: 1,5 s, einstellbar in der Weboberfläche.
-- Mit `transition` aus Home Assistant kann jeder Befehl eine eigene Übergangszeit haben.
+- Standard-Übergang: 1,5 s, in der Weboberfläche von 0 bis 60 s einstellbar.
+- Mit `transition` aus Home Assistant kann jeder Befehl eine eigene Übergangszeit von 0 bis 600 s haben. Vor 0.2.21 liefen Werte über 65 s über und wurden zu kurz.
 - Nach dem Start sind alle Kanäle aus, außer *Nach Neustart* steht auf *Letzter Stand*.
 
 ### Live-Meldung während der Fahrt
 
-Während eine Fahrt läuft, meldet das Gerät die aktuelle Helligkeit an Home Assistant, sobald sie sich um 1 % (2,55 von 255) geändert hat. Die Lampe zeigt so den echten Verlauf statt nur den Zielwert.
+Während eine Fahrt läuft, meldet das Gerät die aktuelle Helligkeit in 1-%-Schritten an Home Assistant, höchstens alle 50 ms je Kanal. Am Ende kommt immer der genaue Zielwert.
 
-- Die Meldung läuft nur während einer Fahrt mit Übergangszeit. Ein Sofortbefehl (Übergang 0) springt direkt auf das Ziel.
-- Über `transition` aus Home Assistant bekommt man den sichtbaren Verlauf, zum Beispiel bei einem langen Tastendruck.
+- **Übergang 0:** Die Lampe springt direkt auf das Ziel, es gibt nur eine Meldung.
+- **Ausschalten:** Home Assistant zeigt sofort *aus*, auch wenn die Lampe noch ausblendet.
+- **Kleine Schritte bis 5 %**, wie beim Dimmen mit gehaltenem Taster: Der Wert wird innerhalb von 0,2 s bis zum Ziel gemeldet. So rechnet Home Assistant den nächsten Schritt vom richtigen Wert aus.
 
 **Hinweis:** Die Übergangszeit der Weboberfläche gilt nur für Befehle ohne eigenen Wert. Ein Befehl über die HTTP-Schnittstelle (`/api/ch`) verwendet immer die Übergangszeit aus der Konfiguration.
 
@@ -111,6 +124,7 @@ Das Gerät verwendet die Topics unter `xhdc/<uid>/`:
 | `xhdc/<uid>/chNN/state` | Zustand `ON`/`OFF` und `brightness` (0–255), retained |
 | `xhdc/<uid>/chNN/set` | Befehl von Home Assistant, JSON mit `state` und/oder `brightness` und `transition` |
 | `xhdc/<uid>/availability` | Online-/Offline-Status des Geräts |
+| `<uid>/reboot/set` | Befehl `PRESS` startet das Gerät neu |
 | `homeassistant/…` | MQTT-Discovery, wird beim Start gesendet |
 
 `NN` ist die Kanalnummer mit zwei Stellen (`01` bis `16`). `<uid>` ist die Geräte-ID aus der MAC-Adresse.
@@ -121,7 +135,7 @@ Das Gerät verwendet die Topics unter `xhdc/<uid>/`:
 |---|---|---|
 | `/api/state` | GET | Gerätezustand, Kanäle und Helligkeit |
 | `/api/config` | GET / POST | Konfiguration lesen und speichern |
-| `/api/ch` | POST | Kanal setzen, z. B. `{"ch":0,"brightness":128}`. Der Kanal zählt ab **0** |
+| `/api/ch` | POST | Kanal setzen, z. B. `{"ch":0,"brightness":128}` oder `{"ch":0,"on":false}`. Der Kanal zählt ab **0** |
 | `/api/update/check` | POST | Nach neuen Firmware-Versionen suchen |
 | `/api/update/info` | GET | Stand der Update-Prüfung |
 | `/api/update` | POST | Firmware-Datei hochladen (`firmware=@…`) |
