@@ -140,7 +140,7 @@ function loadConfig(){
     $("devName").value=c.name; $("room").value=c.room; $("minPct").value=c.minPct; $("maxPct").value=c.maxPct;
     $("res").value=c.res; $("trans").value=c.trans; $("restore").value=c.restore;
     var box=$("chNamesBody"); box.innerHTML="";
-    (c.chNames||[]).forEach(function(n,i){
+    (c.ch||[]).forEach(function(n,i){
       var d=document.createElement("div"); d.className="card chn";
       d.innerHTML='<div class="chan-head"><div class="num">'+(i+1)+'</div><div class="kind" style="flex:1">'+esc(t("kanal"))+' '+(i+1)+'</div></div>'+
         '<div class="fields">'+
