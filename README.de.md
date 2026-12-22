@@ -39,10 +39,22 @@ Der PCA9685 hat die Adresse `0x40`, PWM-Frequenz 1 kHz, Gamma 2.8 (dieselben Wer
 3. Die Weboberfläche unter `http://dc-dimmer.local` öffnen oder unter der IP-Adresse aus der seriellen Ausgabe.
 4. Kommt 60 Sekunden lang keine WLAN-Verbindung zustande, öffnet das Gerät einen eigenen Access Point `DC-Dimmer-Setup`.
 
+### Weboberfläche
+
+Steuerung aller 16 Kanäle mit Schiebereglern und Ein-/Aus-Schalter:
+
+![Weboberfläche: Steuerung](docs/images/web-steuerung.jpg)
+
+Gerätestatus (Name, Raum, Version, IP, Signal, MQTT-Verbindung):
+
+![Weboberfläche: Status](docs/images/web-status.jpg)
+
 ### Firmware über die Weboberfläche aktualisieren
 
 - Im Firmware-Bereich der Weboberfläche auf Updates prüfen und die neueste Version aus den GitHub-Releases einspielen.
 - Oder eine `.bin`-Datei hochladen (`firmware.bin` aus dem Release).
+
+![Weboberfläche: Firmware](docs/images/web-firmware.jpg)
 
 ### Firmware per Kommandozeile aktualisieren
 
@@ -57,6 +69,10 @@ Erwartete Antwort: `{"ok":true}`. Danach startet das Gerät neu.
 Das Gerät erscheint unter *DC-Dimmer* mit einem Licht pro Kanal. Jeder Kanal ist ein eigenes Gerät (`uid_chNN`), das sich in Home Assistant einem Raum zuordnen lässt.
 
 Gerätename und Raum lassen sich in der Weboberfläche unter *Einstellungen* ändern; Kanalnamen und Räume werden im Reiter *Status* bearbeitet.
+
+Gerätedetails in Home Assistant:
+
+![Home Assistant: Gerät](docs/images/ha-geraet.jpg)
 
 ### Was Home Assistant senden kann
 
