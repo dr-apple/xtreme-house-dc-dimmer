@@ -10,7 +10,7 @@ static const char XH_P_LOGO[] PROGMEM = R"HTML(<img class="logo" alt="" src="dat
 static const char XH_P_DEVJS[] PROGMEM = R"HTML(
 var DEV_VIEWS=["steuerung","einst"];
 var TXD={
-de:{steuerung:"Steuerung",kanal:"Kanal",kanaele:"Kanäle",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicherheit",
+de:{steuerung:"Steuerung",testTitel:"Alle Kanäle testen",testHinweis:"Schaltet alle Schaltkanäle gleichzeitig ein oder aus.",testAn:"Alle einschalten",testAus:"Alle ausschalten",testSeq:"Testmodus: nacheinander ein, dann rückwärts aus (1 s Pause)",testWarn:"Achtung: Alle Schaltkanäle werden gleichzeitig geschaltet. Angeschlossene Geräte reagieren sofort. Wirklich fortfahren?",testSeqWarn:"Achtung: Die Kanäle werden nacheinander eingeschaltet (1 s Pause) und danach rückwärts wieder ausgeschaltet. Angeschlossene Geräte reagieren dabei. Wirklich starten?",kanal:"Kanal",kanaele:"Kanäle",netz:"Netzwerk",geraet:"Gerät",dimmer:"Dimmer",sicher:"Sicherheit",
  wlan:"WLAN (SSID)",wlanpass:"WLAN-Passwort",mqtthost:"MQTT-Broker",mqttport:"MQTT-Port",mqttuser:"MQTT-Benutzer",mqttpass:"MQTT-Passwort",
  devname:"Gerätename",room:"Raum",minpct:"Dimmbereich min. (%)",maxpct:"Dimmbereich max. (%)",res:"Auflösung (Schritte)",
  trans:"Standard-Übergang (s)",restore:"Nach Neustart",reconnect:"WLAN- oder MQTT-Änderungen wirken nach einem Neustart.",
@@ -18,7 +18,7 @@ de:{steuerung:"Steuerung",kanal:"Kanal",kanaele:"Kanäle",netz:"Netzwerk",geraet
  newpass:"Neues Passwort",setpw:"Passwort setzen",clearpw:"Passwort entfernen",pwHint:"Mindestens 8 Zeichen. Zum Entfernen den Knopf darunter nutzen.",
  pwset:"Passwort gesetzt.",pwclr:"Passwort entfernt.",pwKurz:"Das Passwort braucht mindestens 8 Zeichen.",
  chDev:"Gerät",room_ch:"Raum",name:"Name",on:"An",off:"Aus",last:"Letzter Stand",none:"Aus lassen"},
-en:{steuerung:"Control",kanal:"Channel",kanaele:"Channels",netz:"Network",geraet:"Device",dimmer:"Dimmer",sicher:"Security",
+en:{steuerung:"Control",testTitel:"Test all channels",testHinweis:"Switches all channels on or off at once.",testAn:"Switch all on",testAus:"Switch all off",testSeq:"Test mode: switch on one after another, then off in reverse (1 s pause)",testWarn:"Warning: all channels are switched at once. Connected devices react immediately. Continue?",testSeqWarn:"Warning: channels are switched on one after another (1 s pause) and then off in reverse. Connected devices react. Start?",kanal:"Channel",kanaele:"Channels",netz:"Network",geraet:"Device",dimmer:"Dimmer",sicher:"Security",
  wlan:"Wi-Fi (SSID)",wlanpass:"Wi-Fi password",mqtthost:"MQTT broker",mqttport:"MQTT port",mqttuser:"MQTT user",mqttpass:"MQTT password",
  devname:"Device name",room:"Room",minpct:"Dim range min (%)",maxpct:"Dim range max (%)",res:"Resolution (steps)",
  trans:"Default transition (s)",restore:"After reboot",reconnect:"Wi-Fi or MQTT changes take effect after a reboot.",
@@ -33,9 +33,34 @@ function devRender(v){
 }
 
 function renderStatus(){
-  $("view").innerHTML='<h1>'+esc(t("steuerung"))+'</h1><div id="chs" class="grid"></div><p class="hint" id="info"></p>';
+  $("view").innerHTML='<h1>'+esc(t("steuerung"))+'</h1><div id="chs" class="grid"></div>'+
+    '<div class="section"><h2>'+esc(t("testTitel"))+'</h2><div class="card stack"><div class="hint">'+esc(t("testHinweis"))+'</div>'+
+    '<div class="btns"><button class="btn" id="tAn" type="button">'+esc(t("testAn"))+'</button><button class="btn sec" id="tAus" type="button">'+esc(t("testAus"))+'</button></div>'+
+    '<div class="btns"><button class="btn sec" id="tSeq" type="button">'+esc(t("testSeq"))+'</button></div></div></div>'+
+    '<p class="hint" id="info"></p>';
+  $("tAn").addEventListener("click",function(){allTest(true);});
+  $("tAus").addEventListener("click",function(){allTest(false);});
+  $("tSeq").addEventListener("click",seqTest);
   loadState();
   setTimer(loadState,5000);
+}
+
+function chCount(){return document.querySelectorAll("#chs .card").length;}
+function allTest(on){
+  if(!window.confirm(t("testWarn")))return;
+  var ids=[];for(var i=0;i<chCount();i++)ids.push(i);
+  ids.reduce(function(p,n){return p.then(function(){return api("POST","/api/ch",{ch:n,on:on});});},Promise.resolve())
+    .then(function(){setTimeout(loadState,300);toast(t("gespeichert"));}).catch(function(){toast(t("offline"));});
+}
+function seqTest(){
+  var n=chCount(); if(!n){toast(t("fehler"));return;}
+  if(!window.confirm(t("testSeqWarn")))return;
+  var wait=function(){return new Promise(function(r){setTimeout(r,1000);});};
+  var step=function(i,on){return api("POST","/api/ch",{ch:i,on:on});};
+  var chain=Promise.resolve();
+  for(var i=0;i<n;i++){(function(k){chain=chain.then(function(){return step(k,true);}).then(wait);})(i);}
+  for(var j=n-1;j>=0;j--){(function(k){chain=chain.then(function(){return step(k,false);}).then(wait);})(j);}
+  chain.then(function(){setTimeout(loadState,300);toast(t("gespeichert"));}).catch(function(){toast(t("offline"));});
 }
 
 function loadState(){

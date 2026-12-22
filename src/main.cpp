@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.11"
+#define FW_VERSION "0.2.12"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
