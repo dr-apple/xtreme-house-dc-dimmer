@@ -37,10 +37,11 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.22"
+#define FW_VERSION "0.2.23"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
+#include <web_update.h>
 #include <device_button.h>
 
 // ---------- Hardware ----------
@@ -726,24 +727,11 @@ static void setupWeb() {
     req->send(200, "application/json", s);
   });
 
-  server.on(
-      "/api/update", HTTP_POST,
-      [](AsyncWebServerRequest *req) {
-        if (!xhAuthOk(req, cfg.auth)) { xhAuthChallenge(req); return; }
-        const bool ok = !Update.hasError();
-        req->send(ok ? 200 : 500, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
-        if (ok) scheduleRestart();
-      },
-      [](AsyncWebServerRequest *req, String filename, size_t index, uint8_t *data, size_t len, bool final) {
-        if (!xhAuthOk(req, cfg.auth)) return;
-        if (!index) {
-          Serial.printf("Update: %s\n", filename.c_str());
-          Update.runAsync(true);
-          Update.begin(ESP.getFreeSketchSpace());
-        }
-        if (!Update.hasError()) Update.write(data, len);
-        if (final) Update.end(true);
-      });
+  xhUpdateRoute(server, [](AsyncWebServerRequest *req, bool antworten) {
+    const bool ok = xhAuthOk(req, cfg.auth);
+    if (!ok && antworten) xhAuthChallenge(req);
+    return ok;
+  }, scheduleRestart);
 
   server.onNotFound([](AsyncWebServerRequest *req) { req->send(404, "text/plain", "Not found"); });
   server.begin();
