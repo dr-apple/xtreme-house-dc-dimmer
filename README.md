@@ -67,7 +67,7 @@ Below that: dim range, resolution, default transition and behaviour after a rebo
 ### Update the firmware from the command line
 
 ```bash
-curl -F "firmware=@xhdc-0.2.23.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
+curl -F "firmware=@xhdc-0.2.24.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Expected response: `{"ok":true}`. The device then reboots.
