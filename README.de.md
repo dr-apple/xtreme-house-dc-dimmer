@@ -67,7 +67,7 @@ Darunter Dimmbereich, Auflösung, Standard-Übergang und Verhalten nach einem Ne
 ### Firmware per Kommandozeile aktualisieren
 
 ```bash
-curl -F "firmware=@xhdc-0.2.22.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
+curl -F "firmware=@xhdc-0.2.23.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Erwartete Antwort: `{"ok":true}`. Danach startet das Gerät neu.
