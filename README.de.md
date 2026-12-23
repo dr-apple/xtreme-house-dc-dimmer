@@ -124,6 +124,7 @@ Das Gerät verwendet die Topics unter `xhdc/<uid>/`:
 | `xhdc/<uid>/chNN/state` | Zustand `ON`/`OFF` und `brightness` (0–255), retained |
 | `xhdc/<uid>/chNN/set` | Befehl von Home Assistant, JSON mit `state` und/oder `brightness` und `transition` |
 | `xhdc/<uid>/availability` | Online-/Offline-Status des Geräts |
+| `<uid>/fw/state` | Firmware-Stand und IP-Adresse, JSON, retained (ab 0.2.24). Damit installiert die [xtreme-house-Integration](https://github.com/dr-apple/xtreme-house-integration) Updates |
 | `<uid>/reboot/set` | Befehl `PRESS` startet das Gerät neu |
 | `homeassistant/…` | MQTT-Discovery, wird beim Start gesendet |
 

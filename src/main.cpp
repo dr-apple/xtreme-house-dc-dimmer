@@ -37,12 +37,13 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.23"
+#define FW_VERSION "0.2.24"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
 #include <web_update.h>
 #include <device_button.h>
+#include <device_ip.h>
 
 // ---------- Hardware ----------
 static const uint8_t PCA_ADDR = 0x40;
@@ -350,6 +351,14 @@ static void publishRebootButton() {
   mqtt.publish(xhRebootDiscoveryTopic(uid).c_str(), p.c_str(), true);
 }
 
+// Firmware-Stand und IP für Home Assistant. Die Integration "xtreme house" zeigt und installiert damit Updates
+static void publishFwState() {
+  const String p = String("{\"installed_version\":\"") + FW_VERSION + "\",\"latest_version\":\"" +
+                   (updLatest.length() ? updLatest : String(FW_VERSION)) +
+                   "\",\"release_url\":\"https://github.com/" UPD_REPO "/releases\",\"ip\":\"" + WiFi.localIP().toString() + "\"}";
+  mqtt.publish((String(uid) + "/fw/state").c_str(), p.c_str(), true);
+}
+
 static void handleCommand(uint8_t ch, const char *payload) {
   StaticJsonDocument<192> doc;
   if (deserializeJson(doc, payload)) return;
@@ -404,6 +413,9 @@ static void publishAll() {
     publishState(ch);
   }
   publishRebootButton();
+  mqtt.publish(xhIpDiscoveryTopic(uid).c_str(),
+               xhIpDiscoveryPayload(uid, cfg.name, "DC-Dimmer 16 Kanal (D1 mini)", cfg.room).c_str(), true);
+  publishFwState();
 }
 
 static void mqttConnectAndSetup() {
@@ -831,6 +843,11 @@ void loop() {
   bool fading = false;
   for (uint8_t ch = 0; ch < CHANNELS; ch++) fading |= channels[ch].level != channels[ch].target;
   if (!fading) updateTick();
+  static String reported;  // Ergebnis der Prüfung melden
+  if (updState == "idle" && updLatest != reported && mqtt.connected()) {
+    reported = updLatest;
+    publishFwState();
+  }
 
   if (restartPending && (int32_t)(millis() - restartAt) >= 0) {
     if (cfgDirty) saveCfgNow();
