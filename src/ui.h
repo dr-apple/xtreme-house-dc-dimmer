@@ -60,7 +60,9 @@ function renderDevStatus(){
         '<div class="k">'+esc(t("signal"))+'</div><div class="v">'+esc(s.rssi)+' dBm</div>'+
         '<div class="k">'+esc(t("mqttStatus"))+'</div><div class="v"><span class="dot'+(s.mqtt?' ok':'')+'"></span>'+esc(s.mqtt?t("verbunden"):t("getrennt"))+'</div>'+
         '</div>';
-    }).catch(function(){if($("sbody"))$("sbody").innerHTML='<div class="banner">'+esc(t("offline"))+'</div>';});
+    }).catch(function(e){
+      if(e&&e.message==="HTTP 503")return;  // Update-Prüfung läuft, gleich erneut
+      if($("sbody"))$("sbody").innerHTML='<div class="banner">'+esc(t("offline"))+'</div>';});
   };
   load();
   setTimer(load,5000);

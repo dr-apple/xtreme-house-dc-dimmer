@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.21"
+#define FW_VERSION "0.2.22"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -510,8 +510,17 @@ static String takeBody(AsyncWebServerRequest *req) {
 #define AUTH_OR_RETURN(req) \
   if (!xhAuthOk(req, cfg.auth)) { xhAuthChallenge(req); return; }
 
+// Die TLS-Verbindung der Update-Prüfung braucht fast den ganzen freien Speicher. Große JSON-Antworten
+// währenddessen können zum Absturz führen, deshalb kurz ablehnen (die Weboberfläche fragt von selbst erneut).
+static bool busyChecking(AsyncWebServerRequest *req) {
+  if (updState != "checking") return false;
+  req->send(503, "application/json", "{\"ok\":false,\"busy\":true}");
+  return true;
+}
+
 static void sendState(AsyncWebServerRequest *req) {
   AUTH_OR_RETURN(req);
+  if (busyChecking(req)) return;
   DynamicJsonDocument d(2048);
   d["name"] = cfg.name;
   d["room"] = cfg.room;
@@ -534,6 +543,7 @@ static void sendState(AsyncWebServerRequest *req) {
 
 static void sendConfig(AsyncWebServerRequest *req) {
   AUTH_OR_RETURN(req);
+  if (busyChecking(req)) return;
   DynamicJsonDocument d(3072);
   d["ssid"] = cfg.ssid;
   d["mqttHost"] = cfg.mqttHost;
@@ -560,6 +570,7 @@ static void sendConfig(AsyncWebServerRequest *req) {
 static void applyConfig(AsyncWebServerRequest *req) {
   AUTH_OR_RETURN(req);
   const String body = takeBody(req);
+  if (busyChecking(req)) return;
   DynamicJsonDocument d(4096);
   if (deserializeJson(d, body)) {
     req->send(400, "application/json", "{\"ok\":false,\"err\":\"body\"}");
@@ -621,6 +632,7 @@ static void applyChannel(AsyncWebServerRequest *req) {
 static void applyExport(AsyncWebServerRequest *req) {
   AUTH_OR_RETURN(req);
   const String body = takeBody(req);
+  if (busyChecking(req)) return;
   DynamicJsonDocument in(256);
   if (deserializeJson(in, body)) {
     req->send(400, "application/json", "{\"ok\":false,\"err\":\"body\"}");
@@ -650,6 +662,7 @@ static void applyExport(AsyncWebServerRequest *req) {
 static void applyImport(AsyncWebServerRequest *req) {
   AUTH_OR_RETURN(req);
   const String body = takeBody(req);
+  if (busyChecking(req)) return;
   DynamicJsonDocument d(6144);
   if (deserializeJson(d, body) || String(d["format"] | "") != "dimmer-config") {
     req->send(400, "application/json", "{\"ok\":false,\"err\":\"format\"}");
@@ -826,7 +839,10 @@ void loop() {
 
   if (cfgDirty && millis() - cfgDirtySince > SAVE_DELAY_MS) saveCfgNow();
 
-  updateTick();
+  // Die Prüfung blockiert loop() einige Sekunden: nicht während einer Überblendung
+  bool fading = false;
+  for (uint8_t ch = 0; ch < CHANNELS; ch++) fading |= channels[ch].level != channels[ch].target;
+  if (!fading) updateTick();
 
   if (restartPending && (int32_t)(millis() - restartAt) >= 0) {
     if (cfgDirty) saveCfgNow();
