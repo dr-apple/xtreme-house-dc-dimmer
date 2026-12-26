@@ -37,11 +37,13 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.24"
+#define FW_VERSION "0.2.25"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
 #include <web_update.h>
+#include <power_reset.h>
+#include <wifi_scan.h>
 #include <device_button.h>
 #include <device_ip.h>
 
@@ -713,6 +715,11 @@ static void setupWeb() {
   });
   server.on("/api/state", HTTP_GET, sendState);
   server.on("/api/config", HTTP_GET, sendConfig);
+  server.on("/api/wifi", HTTP_GET, [](AsyncWebServerRequest *req) {
+    AUTH_OR_RETURN(req);
+    if (busyChecking(req)) return;
+    xhWifiScanSend(req);
+  });
   server.on("/api/config", HTTP_POST, applyConfig, nullptr, bodyCollect);
   server.on("/api/password", HTTP_POST, applyPassword, nullptr, bodyCollect);
   server.on("/api/ch", HTTP_POST, applyChannel, nullptr, bodyCollect);
@@ -777,9 +784,24 @@ void setup() {
   snprintf(uid, sizeof(uid), "xhdc_%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   Serial.printf("uid=%s\n", uid);
 
+  // Fünfmal kurz Strom aus und ein: WLAN vergessen, danach öffnet das Gerät sein Setup-Netz.
+  // Sektor 2 im sonst ungenutzten Dateisystem-Bereich
+  const bool wifiForgotten = xhPowerReset(FS_PHYS_ADDR + 2 * XH_RESET_SECTOR);
+  if (wifiForgotten) {
+    memset(cfg.ssid, 0, sizeof(cfg.ssid));
+    memset(cfg.wpass, 0, sizeof(cfg.wpass));
+    saveCfgNow();
+    xhPowerResetDone();
+    Serial.println("WLAN-Daten gelöscht");
+  }
   WiFi.mode(WIFI_STA);
+  if (wifiForgotten) {  // auch Zugangsdaten, die der Chip selbst gespeichert hat
+    WiFi.persistent(true);
+    WiFi.disconnect();
+    WiFi.persistent(false);
+  }
   WiFi.hostname("dc-dimmer");
-  WiFi.begin(cfg.ssid, cfg.wpass);
+  if (cfg.ssid[0]) WiFi.begin(cfg.ssid, cfg.wpass);
 
   mqtt.setBufferSize(900);
   mqtt.setCallback(onMessage);
@@ -803,7 +825,7 @@ static void wifiTick() {
     return;
   }
   if (!wifiLostSince) wifiLostSince = millis();
-  if (!apOn && millis() - wifiLostSince > AP_AFTER_MS) {
+  if (!apOn && (!cfg.ssid[0] || millis() - wifiLostSince > AP_AFTER_MS)) {
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAP("DC-Dimmer-Setup");
     apOn = true;
@@ -820,7 +842,11 @@ void loop() {
                   (int)WiFi.RSSI(), mqtt.state(), uid, FW_VERSION);
   }
 
+  xhPowerResetLoop();
   wifiTick();
+  const bool scanning = xhWifiScanBusy();
+  xhWifiScanTick(true);
+  if (scanning && !xhWifiScanBusy() && cfg.ssid[0] && WiFi.status() != WL_CONNECTED) WiFi.begin(cfg.ssid, cfg.wpass);
 
   if (WiFi.status() == WL_CONNECTED && !mqtt.connected()) {
     static unsigned long lastTry = 0;

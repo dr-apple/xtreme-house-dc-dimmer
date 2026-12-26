@@ -37,7 +37,11 @@ The PCA9685 uses address `0x40`, PWM frequency 1 kHz, gamma 2.8 (the same values
 1. Copy `src/secrets.h.example` to `src/secrets.h` and enter your Wi-Fi and MQTT values. The file stays local and is not part of the repository.
 2. Build and flash with PlatformIO: `pio run -e d1_mini -t upload`.
 3. Open the web interface at `http://dc-dimmer.local` or at the IP address shown in the serial output.
-4. If no Wi-Fi connection is possible for 60 seconds, the device opens its own access point `DC-Dimmer-Setup`.
+4. If no Wi-Fi connection is possible for 60 seconds, the device opens its own access point `DC-Dimmer-Setup`. Open `http://192.168.4.1` there and enter the Wi-Fi under *Settings → Network*. *Search Wi-Fi* lists the networks nearby, tap one to take over its name (from 0.2.25).
+
+**Reset Wi-Fi:** switch the power off and on five times in a row (less than 10 s each). Only the Wi-Fi credentials are deleted, the access point opens immediately (from 0.2.25).
+
+**Update check before 0.2.25:** GitHub changed its certificate on 26 December 2026. Older versions report `http -1` since then. Upload the new firmware file once under *Settings → Firmware*, or install the update in Home Assistant.
 
 ### Web interface
 
@@ -67,7 +71,7 @@ Below that: dim range, resolution, default transition and behaviour after a rebo
 ### Update the firmware from the command line
 
 ```bash
-curl -F "firmware=@xhdc-0.2.24.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
+curl -F "firmware=@xhdc-0.2.25.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Expected response: `{"ok":true}`. The device then reboots.
