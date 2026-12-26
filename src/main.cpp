@@ -37,7 +37,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.25"
+#define FW_VERSION "0.2.26"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -46,6 +46,7 @@
 #include <wifi_scan.h>
 #include <device_button.h>
 #include <device_ip.h>
+#include <week_plan.h>
 
 // ---------- Hardware ----------
 static const uint8_t PCA_ADDR = 0x40;
@@ -86,6 +87,12 @@ struct Cfg {
   uint8_t lastBri[CHANNELS];
 };
 static Cfg cfg;
+// Zeitschaltuhr in eigenem EEPROM-Bereich am Ende
+static const size_t PLAN_OFF = EEPROM_SIZE - sizeof(XhPlan);
+static_assert(sizeof(Cfg) <= PLAN_OFF, "EEPROM-Aufteilung");
+static XhPlan plan, planNew;
+static bool planNewPending = false, dirtyPlan = false;
+static XhPlanClock planClock;
 static bool cfgDirty = false;
 static uint32_t cfgDirtySince = 0;
 
@@ -308,6 +315,8 @@ static void publishState(uint8_t ch) {
   mqtt.publish(topic, payload, true);
 }
 
+static String availTopic() { return String(uid) + "/availability"; }
+
 static void publishDiscovery(uint8_t ch) {
   char objectId[40];
   snprintf(objectId, sizeof(objectId), "%s_ch%02u", uid, ch + 1);
@@ -326,8 +335,7 @@ static void publishDiscovery(uint8_t ch) {
   doc["command_topic"] = buf;
   topicFor(buf, sizeof(buf), ch, "state");
   doc["state_topic"] = buf;
-  snprintf(buf, sizeof(buf), "xhdc/%s/availability", uid);
-  doc["availability_topic"] = buf;
+  doc["availability_topic"] = availTopic();
 
   // Eigenes HA-Gerät je Kanal (Kennung uid_chNN), wie beim Relais. Das Hauptgerät (uid) bleibt
   // für Neustart und Firmware bestehen. Sonst findet die Integration keine Kanäle.
@@ -388,11 +396,113 @@ static void handleCommand(uint8_t ch, const char *payload) {
   publishState(ch);
 }
 
+// ---------- Zeitschaltuhr ----------
+static bool planFits(const XhSlot &s) { return s.act <= XP_ON || s.act == XP_DIM; }
+
+static String planWhat(const XhSlot &s) {
+  const String n = cfg.chName[s.ch - 1];
+  return s.act == XP_DIM ? n + " " + xhSlotVal(s) + " %" : n + (s.act == XP_ON ? " An" : " Aus");
+}
+
+// Was sich planen lässt, für Weboberfläche und Home Assistant
+static String planInfo() {
+  String s;
+  s.reserve(1100);
+  s = "\"max\":" + String(XH_PLAN_MAX) + ",\"ch\":[";
+  for (uint8_t i = 0; i < CHANNELS; i++) {
+    StaticJsonDocument<16> name;  // Anführungszeichen im Namen maskieren
+    name.set((const char *)cfg.chName[i]);
+    s += String(i ? "," : "") + "{\"c\":" + (i + 1) + ",\"n\":";
+    String n;
+    serializeJson(name, n);
+    s += n + ",\"a\":[\"on\",\"off\",\"dim\"]}";
+  }
+  return s + "]";
+}
+
+static void setPlan(const XhPlan &p) {
+  dirtyPlan = true;  // auch ohne Änderung melden, Home Assistant wartet auf die Bestätigung
+  if (!memcmp(&plan, &p, sizeof(plan))) return;
+  plan = p;
+  EEPROM.put(PLAN_OFF, plan);
+  EEPROM.commit();
+}
+
+static void planFire(const XhSlot &s) {
+  if (!planFits(s)) return;
+  const uint8_t ch = s.ch - 1;
+  float target = 0;
+  if (s.act == XP_ON) target = lastBrightness[ch] > 0 ? lastBrightness[ch] : 255.0f;
+  if (s.act == XP_DIM) target = xhSlotVal(s) * 2.55f;
+  setTarget(ch, target, cfg.transMs);
+  if (mqtt.connected()) publishState(ch);
+}
+
+static void planTick() {
+  static uint32_t at = 0;
+  static String shown;
+  if (planNewPending) {
+    planNewPending = false;
+    setPlan(planNew);
+  }
+  const bool dirty = dirtyPlan && mqtt.connected();
+  if (!dirty && millis() - at < 1000) return;
+  at = millis();
+  const time_t now = time(nullptr);
+  planClock.tick(plan, now, planFire);
+  if (!mqtt.connected()) return;
+  const String base = uid;
+  if (dirty) {
+    dirtyPlan = false;
+    mqtt.publish((base + "/plan/info").c_str(), ("{" + planInfo() + "}").c_str(), true);
+    mqtt.publish((base + "/plan/state").c_str(), xhPlanJson(plan).c_str(), true);
+    mqtt.publish((base + "/plan_on/state").c_str(), plan.on ? "ON" : "OFF", true);
+  }
+  const String next = xhPlanNextText(plan, now, planFits, planWhat);
+  if (!dirty && next == shown) return;
+  shown = next;
+  mqtt.publish((base + "/plan_next/state").c_str(), next.c_str(), true);
+}
+
+static void publishPlanDiscovery() {
+  const String base = uid, dev = ",\"device\":{\"identifiers\":[\"" + base + "\"]}}";
+  mqtt.publish(("homeassistant/switch/" + base + "_plan/config").c_str(),
+               ("{\"name\":\"Zeitschaltuhr\",\"unique_id\":\"" + base + "_plan\",\"icon\":\"mdi:calendar-clock\",\"entity_category\":\"config\",\"command_topic\":\"" +
+                base + "/plan_on/set\",\"state_topic\":\"" + base + "/plan_on/state\"" + dev).c_str(), true);
+  mqtt.publish(("homeassistant/sensor/" + base + "_plan_next/config").c_str(),
+               ("{\"name\":\"Nächste Schaltung\",\"unique_id\":\"" + base + "_plan_next\",\"icon\":\"mdi:clock-outline\",\"entity_category\":\"diagnostic\",\"state_topic\":\"" +
+                base + "/plan_next/state\"" + dev).c_str(), true);
+}
+
+static void timeTick() {
+  static bool started = false;
+  if (started || WiFi.status() != WL_CONNECTED) return;
+  started = true;
+  static String gw;  // configTime merkt sich nur den Zeiger
+  gw = WiFi.gatewayIP().toString();
+  configTime("CET-1CEST,M3.5.0,M10.5.0/3", gw.c_str(), "pool.ntp.org");  // zuerst der Router
+}
+
 static void onMessage(char *t, byte *payload, unsigned int length) {
   char rebootTopic[64];
   snprintf(rebootTopic, sizeof(rebootTopic), "%s", xhRebootTopic(uid).c_str());
   if (strcmp(t, rebootTopic) == 0) {
     scheduleRestart();
+    return;
+  }
+  if (String(uid) + "/plan/set" == t) {
+    XhPlan np = plan;
+    DynamicJsonDocument d(3072);
+    if (!deserializeJson(d, (char *)payload, length) && xhPlanParse(d.as<JsonObjectConst>(), np, CHANNELS)) setPlan(np);
+    else dirtyPlan = true;  // abgelehnt: den gültigen Stand noch einmal melden
+    return;
+  }
+  if (String(uid) + "/plan_on/set" == t) {
+    const bool on = length == 2 && !memcmp(payload, "ON", 2);
+    if (!on && !(length == 3 && !memcmp(payload, "OFF", 3))) return;
+    XhPlan np = plan;
+    np.on = on;
+    setPlan(np);
     return;
   }
   for (uint8_t ch = 0; ch < CHANNELS; ch++) {
@@ -415,18 +525,22 @@ static void publishAll() {
     publishState(ch);
   }
   publishRebootButton();
+  publishPlanDiscovery();
+  dirtyPlan = true;
   mqtt.publish(xhIpDiscoveryTopic(uid).c_str(),
                xhIpDiscoveryPayload(uid, cfg.name, "DC-Dimmer 16 Kanal (D1 mini)", cfg.room).c_str(), true);
   publishFwState();
 }
 
 static void mqttConnectAndSetup() {
-  char avail[64];
-  snprintf(avail, sizeof(avail), "xhdc/%s/availability", uid);
+  const String avail = availTopic();
   mqtt.setServer(cfg.mqttHost, cfg.mqttPort);
-  if (!mqtt.connect(uid, cfg.mqttUser, cfg.mqttPass, avail, 0, true, "offline")) return;
+  if (!mqtt.connect(uid, cfg.mqttUser, cfg.mqttPass, avail.c_str(), 0, true, "offline")) return;
 
-  mqtt.publish(avail, "online", true);
+  mqtt.publish(avail.c_str(), "online", true);
+  mqtt.publish((String("xhdc/") + uid + "/availability").c_str(), "", true);  // Adresse bis 0.2.25 aufräumen
+  mqtt.subscribe((String(uid) + "/plan/set").c_str());
+  mqtt.subscribe((String(uid) + "/plan_on/set").c_str());
   for (uint8_t ch = 0; ch < CHANNELS; ch++) {
     topicFor(topic, sizeof(topic), ch, "set");
     mqtt.subscribe(topic);
@@ -498,7 +612,8 @@ static String configPlainJson(bool secrets) {
   }
   String out;
   serializeJson(d, out);
-  return out;
+  out.remove(out.length() - 1);
+  return out + ",\"plan\":" + xhPlanJson(plan) + "}";
 }
 
 // ---------- Webserver ----------
@@ -595,6 +710,40 @@ static void applyConfig(AsyncWebServerRequest *req) {
   req->send(200, "application/json", "{\"ok\":true}");
 }
 
+// Zeitschaltuhr: next = [Schaltzeit, Tage ab heute], wd = heutiger Wochentag (0 = Montag)
+static void sendPlan(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  if (busyChecking(req)) return;
+  const time_t now = time(nullptr);
+  String s = xhPlanJson(plan);
+  s.remove(s.length() - 1);
+  s += "," + planInfo();
+  if (now > 1700000000) {
+    const int32_t lm = xhLocalMinute(now);
+    uint8_t days = 0;
+    const int i = xhPlanNext(plan, lm, days, planFits);
+    s += ",\"time\":" + String((uint32_t)now) + ",\"wd\":" + String(xhWeekday(lm));
+    if (i >= 0) s += ",\"next\":[" + String(i) + "," + String(days) + "]";
+  }
+  req->send(200, "application/json", s + "}");
+}
+
+// Speichern und Melden übernimmt loop()
+static void applyPlan(AsyncWebServerRequest *req) {
+  AUTH_OR_RETURN(req);
+  String body = takeBody(req);
+  if (busyChecking(req)) return;
+  DynamicJsonDocument d(3072);
+  XhPlan p = planNewPending ? planNew : plan;
+  if (deserializeJson(d, body.begin()) || !xhPlanParse(d.as<JsonObjectConst>(), p, CHANNELS)) {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"plan\"}");
+    return;
+  }
+  planNew = p;
+  planNewPending = true;
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
 static void applyPassword(AsyncWebServerRequest *req) {
   AUTH_OR_RETURN(req);
   const String body = takeBody(req);
@@ -621,6 +770,19 @@ static void applyPassword(AsyncWebServerRequest *req) {
   req->send(200, "application/json", "{\"ok\":true}");
 }
 
+// Schaltbefehle aus der Weboberfläche führt loop() aus: Senden über MQTT im Webhandler lässt den Chip abstürzen
+static volatile float webTarget[CHANNELS];  // -1 = nichts zu tun
+
+static void webTick() {
+  for (uint8_t ch = 0; ch < CHANNELS; ch++) {
+    const float target = webTarget[ch];
+    if (target < 0) continue;
+    webTarget[ch] = -1;
+    setTarget(ch, target, cfg.transMs);
+    if (mqtt.connected()) publishState(ch);
+  }
+}
+
 static void applyChannel(AsyncWebServerRequest *req) {
   AUTH_OR_RETURN(req);
   const String body = takeBody(req);
@@ -635,12 +797,10 @@ static void applyChannel(AsyncWebServerRequest *req) {
     return;
   }
   if (d.containsKey("brightness")) {
-    const float b = constrain(d["brightness"].as<float>(), 0.0f, 255.0f);
-    setTarget(ch, b, cfg.transMs);
+    webTarget[ch] = constrain(d["brightness"].as<float>(), 0.0f, 255.0f);
   } else if (d.containsKey("on")) {
-    setTarget(ch, d["on"].as<bool>() ? (lastBrightness[ch] > 0 ? lastBrightness[ch] : 255.0f) : 0, cfg.transMs);
+    webTarget[ch] = d["on"].as<bool>() ? (lastBrightness[ch] > 0 ? lastBrightness[ch] : 255.0f) : 0;
   }
-  if (mqtt.connected()) publishState(ch);
   req->send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -674,36 +834,57 @@ static void applyExport(AsyncWebServerRequest *req) {
             "\",\"data\":\"" + dt + "\",\"mac\":\"" + mc + "\"}");
 }
 
+// Einstellungen und, falls enthalten, den Zeitplan übernehmen. Ein ungültiger Plan lehnt die ganze Sicherung ab
+static bool importConfig(JsonObjectConst o) {
+  if (o.containsKey("plan")) {
+    XhPlan p = plan;
+    if (!xhPlanParse(o["plan"].as<JsonObjectConst>(), p, CHANNELS)) return false;
+    planNew = p;
+    planNewPending = true;
+  }
+  applySettings(o);
+  return true;
+}
+
 static void applyImport(AsyncWebServerRequest *req) {
   AUTH_OR_RETURN(req);
-  const String body = takeBody(req);
+  String body = takeBody(req);
   if (busyChecking(req)) return;
   DynamicJsonDocument d(6144);
   if (deserializeJson(d, body) || String(d["format"] | "") != "dimmer-config") {
     req->send(400, "application/json", "{\"ok\":false,\"err\":\"format\"}");
     return;
   }
+  body = String();  // Speicher freigeben, d enthält eine Kopie
+  bool ok;
   if (d["encrypted"] | false) {
     const String pass = d["pass"] | "";
-    const size_t cap = 3000;
+    const size_t cap = 3600;
     uint8_t *buf = (uint8_t *)malloc(cap);
     size_t len = 0;
-    const bool ok = buf && openConfig(pass, d["salt"] | "", d["iv"] | "", d["data"] | "", d["mac"] | "", buf, cap, len);
+    ok = buf && openConfig(pass, d["salt"] | "", d["iv"] | "", d["data"] | "", d["mac"] | "", buf, cap, len);
     if (!ok) {
       if (buf) free(buf);
       req->send(403, "application/json", "{\"ok\":false,\"err\":\"pass\"}");
       return;
     }
-    DynamicJsonDocument pd(3072);
-    const DeserializationError e = deserializeJson(pd, buf, len);
-    free(buf);
+    d.clear();
+    d.shrinkToFit();
+    DynamicJsonDocument pd(4096);
+    const DeserializationError e = deserializeJson(pd, (char *)buf, len);  // Texte bleiben in buf
     if (e) {
+      free(buf);
       req->send(400, "application/json", "{\"ok\":false,\"err\":\"data\"}");
       return;
     }
-    applySettings(pd.as<JsonObjectConst>());
+    ok = importConfig(pd.as<JsonObjectConst>());
+    free(buf);
   } else {
-    applySettings(d["config"].as<JsonObjectConst>());
+    ok = importConfig(d["config"].as<JsonObjectConst>());
+  }
+  if (!ok) {
+    req->send(400, "application/json", "{\"ok\":false,\"err\":\"plan\"}");
+    return;
   }
   req->send(200, "application/json", "{\"ok\":true}");
 }
@@ -721,6 +902,8 @@ static void setupWeb() {
     xhWifiScanSend(req);
   });
   server.on("/api/config", HTTP_POST, applyConfig, nullptr, bodyCollect);
+  server.on("/api/plan", HTTP_GET, sendPlan);
+  server.on("/api/plan", HTTP_POST, applyPlan, nullptr, bodyCollect);
   server.on("/api/password", HTTP_POST, applyPassword, nullptr, bodyCollect);
   server.on("/api/ch", HTTP_POST, applyChannel, nullptr, bodyCollect);
   server.on("/api/export", HTTP_POST, applyExport, nullptr, bodyCollect);
@@ -764,7 +947,10 @@ void setup() {
 
   EEPROM.begin(EEPROM_SIZE);
   loadCfg();
+  EEPROM.get(PLAN_OFF, plan);
+  xhPlanCheck(plan, CHANNELS);
   for (uint8_t ch = 0; ch < CHANNELS; ch++) channels[ch] = {};
+  for (uint8_t ch = 0; ch < CHANNELS; ch++) webTarget[ch] = -1;
 
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(400000);
@@ -803,7 +989,7 @@ void setup() {
   WiFi.hostname("dc-dimmer");
   if (cfg.ssid[0]) WiFi.begin(cfg.ssid, cfg.wpass);
 
-  mqtt.setBufferSize(900);
+  mqtt.setBufferSize(1400);
   mqtt.setCallback(onMessage);
   setupWeb();
   lastTick = millis();
@@ -844,6 +1030,7 @@ void loop() {
 
   xhPowerResetLoop();
   wifiTick();
+  timeTick();
   const bool scanning = xhWifiScanBusy();
   xhWifiScanTick(true);
   if (scanning && !xhWifiScanBusy() && cfg.ssid[0] && WiFi.status() != WL_CONNECTED) WiFi.begin(cfg.ssid, cfg.wpass);
@@ -861,6 +1048,8 @@ void loop() {
     publishAll();
   }
 
+  planTick();
+  webTick();
   if (millis() - lastTick >= TICK_MS) fadeTick();
 
   if (cfgDirty && millis() - cfgDirtySince > SAVE_DELAY_MS) saveCfgNow();

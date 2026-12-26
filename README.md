@@ -14,6 +14,7 @@ Fading runs in the firmware, Home Assistant finds the 16 lights through MQTT dis
 - Live report during a fade in 1 % steps, so Home Assistant shows the real curve (from 0.2.19)
 - Adjustable dim range (min./max. in %) and resolution (100, 255 or 4096 steps)
 - Gamma correction for even-looking dimming
+- Timer with 16 switching times per weekday, runs in the device even without Home Assistant, see [below](#timer) (from 0.2.26)
 - Restore the last state after a reboot (optional)
 - Web interface in German and English, light and dark theme
 - Optional password for the web interface (HTTP Basic, from the xtreme house core)
@@ -71,7 +72,7 @@ Below that: dim range, resolution, default transition and behaviour after a rebo
 ### Update the firmware from the command line
 
 ```bash
-curl -F "firmware=@xhdc-0.2.25.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
+curl -F "firmware=@xhdc-0.2.26.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Expected response: `{"ok":true}`. The device then reboots.
@@ -119,6 +120,18 @@ While a fade runs, the device reports the current brightness to Home Assistant i
 
 **Note:** The transition set in the web interface applies only to commands without their own value. A command sent through the HTTP API (`/api/ch`) always uses the transition from the configuration.
 
+## Timer
+
+From 0.2.26 the *Schedule* tab holds up to 16 switching times. Each has a time, weekdays, a channel and an action: on, off or a brightness in percent. Single times or the whole timer can be paused.
+
+![Web interface: schedule](docs/images/web-zeitplan.jpg)
+
+- The plan is stored in the device and runs without Home Assistant, MQTT and Wi-Fi. Daylight saving time is handled automatically
+- *On* uses the last brightness. All actions fade with the default transition
+- The time comes from the network. After a power failure the plan only switches again once the device has fetched it. Missed times are not caught up
+- If the MQTT server is unreachable, the plan switches up to 5 s later
+- In Home Assistant: switch *Zeitschaltuhr* and sensor *Nächste Schaltung* (next switching). Editing the plan there needs the [xtreme house integration](https://github.com/dr-apple/xtreme-house-integration) from 0.1.53: open the device → *Visit*
+
 ## MQTT
 
 The device uses topics under `xhdc/<uid>/`:
@@ -127,7 +140,11 @@ The device uses topics under `xhdc/<uid>/`:
 |---|---|
 | `xhdc/<uid>/chNN/state` | `ON`/`OFF` state and `brightness` (0–255), retained |
 | `xhdc/<uid>/chNN/set` | Command from Home Assistant, JSON with `state` and/or `brightness` and `transition` |
-| `xhdc/<uid>/availability` | Online/offline status of the device |
+| `<uid>/availability` | Online/offline status of the device. Up to 0.2.25 at `xhdc/<uid>/availability` |
+| `<uid>/plan/state`, `<uid>/plan/set` | Read and replace the schedule as JSON (from 0.2.26) |
+| `<uid>/plan/info` | Channels and actions that can be scheduled |
+| `<uid>/plan_on/state`, `<uid>/plan_on/set` | Timer `ON` or `OFF` (paused) |
+| `<uid>/plan_next/state` | Next switching as text |
 | `<uid>/fw/state` | Firmware version and IP address, JSON, retained (from 0.2.24). The [xtreme house integration](https://github.com/dr-apple/xtreme-house-integration) uses it to install updates |
 | `<uid>/reboot/set` | Command `PRESS` reboots the device |
 | `homeassistant/…` | MQTT discovery, sent at startup |
@@ -141,6 +158,7 @@ The device uses topics under `xhdc/<uid>/`:
 | `/api/state` | GET | Device state, channels and brightness |
 | `/api/config` | GET / POST | Read and save the configuration |
 | `/api/ch` | POST | Set a channel, e.g. `{"ch":0,"brightness":128}` or `{"ch":0,"on":false}`. Channels count from **0** |
+| `/api/plan` | GET / POST | Read and save the schedule (from 0.2.26) |
 | `/api/update/check` | POST | Check for new firmware versions |
 | `/api/update/info` | GET | Status of the update check |
 | `/api/update` | POST | Upload a firmware file (`firmware=@…`) |

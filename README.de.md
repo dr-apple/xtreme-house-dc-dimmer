@@ -14,6 +14,7 @@ Das Fading läuft in der Firmware, Home Assistant findet die 16 Lichter über MQ
 - Live-Meldung während der Fahrt im 1-%-Raster, damit Home Assistant den Verlauf zeigt (ab 0.2.19)
 - Einstellbarer Dimmbereich (min./max. in %) und Auflösung (100, 255 oder 4096 Schritte)
 - Gamma-Korrektur für gleichmäßig wirkendes Dimmen
+- Zeitschaltuhr mit 16 Schaltzeiten je Wochentag, läuft im Gerät auch ohne Home Assistant, siehe [unten](#zeitschaltuhr) (ab 0.2.26)
 - Letzter Stand nach einem Neustart wiederherstellen (optional)
 - Weboberfläche auf Deutsch und Englisch, helles und dunkles Design
 - Optionales Passwort für die Weboberfläche (HTTP Basic, aus dem xtreme-house-Core)
@@ -71,7 +72,7 @@ Darunter Dimmbereich, Auflösung, Standard-Übergang und Verhalten nach einem Ne
 ### Firmware per Kommandozeile aktualisieren
 
 ```bash
-curl -F "firmware=@xhdc-0.2.25.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
+curl -F "firmware=@xhdc-0.2.26.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Erwartete Antwort: `{"ok":true}`. Danach startet das Gerät neu.
@@ -119,6 +120,18 @@ Während eine Fahrt läuft, meldet das Gerät die aktuelle Helligkeit in 1-%-Sch
 
 **Hinweis:** Die Übergangszeit der Weboberfläche gilt nur für Befehle ohne eigenen Wert. Ein Befehl über die HTTP-Schnittstelle (`/api/ch`) verwendet immer die Übergangszeit aus der Konfiguration.
 
+## Zeitschaltuhr
+
+Ab 0.2.26 gibt es den Reiter *Zeitplan* mit bis zu 16 Schaltzeiten. Jede hat eine Uhrzeit, Wochentage, einen Kanal und eine Aktion: an, aus oder eine Helligkeit in Prozent. Einzelne Zeiten oder die ganze Zeitschaltuhr lassen sich pausieren.
+
+![Weboberfläche: Zeitplan](docs/images/web-zeitplan.jpg)
+
+- Der Plan liegt im Gerät und läuft auch ohne Home Assistant, MQTT und WLAN. Sommer- und Winterzeit stellt es selbst um
+- *An* schaltet auf die letzte Helligkeit. Alle Aktionen fahren mit dem Standard-Übergang
+- Die Uhrzeit kommt aus dem Netz. Nach einem Stromausfall schaltet der Plan erst wieder, wenn das Gerät sie einmal geholt hat. Verpasstes holt es nicht nach
+- Ist der MQTT-Server nicht erreichbar, schaltet der Plan bis zu 5 s später
+- In Home Assistant: Schalter *Zeitschaltuhr* und Sensor *Nächste Schaltung*. Bearbeiten lässt sich der Plan dort mit der [xtreme-house-Integration](https://github.com/dr-apple/xtreme-house-integration) ab 0.1.53: Gerät öffnen → *Besuchen*
+
 ## MQTT
 
 Das Gerät verwendet die Topics unter `xhdc/<uid>/`:
@@ -127,7 +140,11 @@ Das Gerät verwendet die Topics unter `xhdc/<uid>/`:
 |---|---|
 | `xhdc/<uid>/chNN/state` | Zustand `ON`/`OFF` und `brightness` (0–255), retained |
 | `xhdc/<uid>/chNN/set` | Befehl von Home Assistant, JSON mit `state` und/oder `brightness` und `transition` |
-| `xhdc/<uid>/availability` | Online-/Offline-Status des Geräts |
+| `<uid>/availability` | Online-/Offline-Status des Geräts. Bis 0.2.25 unter `xhdc/<uid>/availability` |
+| `<uid>/plan/state`, `<uid>/plan/set` | Zeitplan als JSON lesen und ersetzen (ab 0.2.26) |
+| `<uid>/plan/info` | Kanäle und Aktionen, die sich planen lassen |
+| `<uid>/plan_on/state`, `<uid>/plan_on/set` | Zeitschaltuhr `ON` oder `OFF` (pausiert) |
+| `<uid>/plan_next/state` | Nächste Schaltung als Text |
 | `<uid>/fw/state` | Firmware-Stand und IP-Adresse, JSON, retained (ab 0.2.24). Damit installiert die [xtreme-house-Integration](https://github.com/dr-apple/xtreme-house-integration) Updates |
 | `<uid>/reboot/set` | Befehl `PRESS` startet das Gerät neu |
 | `homeassistant/…` | MQTT-Discovery, wird beim Start gesendet |
@@ -141,6 +158,7 @@ Das Gerät verwendet die Topics unter `xhdc/<uid>/`:
 | `/api/state` | GET | Gerätezustand, Kanäle und Helligkeit |
 | `/api/config` | GET / POST | Konfiguration lesen und speichern |
 | `/api/ch` | POST | Kanal setzen, z. B. `{"ch":0,"brightness":128}` oder `{"ch":0,"on":false}`. Der Kanal zählt ab **0** |
+| `/api/plan` | GET / POST | Zeitplan lesen und speichern (ab 0.2.26) |
 | `/api/update/check` | POST | Nach neuen Firmware-Versionen suchen |
 | `/api/update/info` | GET | Stand der Update-Prüfung |
 | `/api/update` | POST | Firmware-Datei hochladen (`firmware=@…`) |
