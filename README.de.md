@@ -44,7 +44,7 @@ Der PCA9685 hat die Adresse `0x40`, PWM-Frequenz 1 kHz, Gamma 2.8 (dieselben Wer
 
 **Update-Prüfung vor 0.2.25:** GitHub hat am 26.12.2026 das Zertifikat gewechselt. Ältere Versionen melden beim Prüfen seitdem `http -1`. Dann einmal die neue Firmware-Datei unter *Einstellungen → Firmware* hochladen oder das Update in Home Assistant installieren.
 
-**WLAN nicht wiedergefunden:** Findet das Modul 10 Minuten lang nicht ins WLAN zurück, startet es von selbst neu, aber nur solange kein Ausgang eingeschaltet ist. Ist jemand mit dem Setup-Netz verbunden, wartet es (ab 0.2.27).
+**WLAN nicht wiedergefunden:** Findet das Modul 10 Minuten lang nicht ins WLAN zurück, startet es von selbst neu, aber nur solange kein Ausgang eingeschaltet ist. Ist jemand mit dem Setup-Netz verbunden, wartet es (ab 0.2.27). Uhrzeit und Zeitplan laufen über den Neustart weiter (ab 0.2.28). In 0.2.27 stand der Zeitplan danach still, bis wieder WLAN da war.
 
 ### Weboberfläche
 
@@ -74,7 +74,7 @@ Darunter Dimmbereich, Auflösung, Standard-Übergang und Verhalten nach einem Ne
 ### Firmware per Kommandozeile aktualisieren
 
 ```bash
-curl -F "firmware=@xhdc-0.2.27.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
+curl -F "firmware=@xhdc-0.2.28.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Erwartete Antwort: `{"ok":true}`. Danach startet das Gerät neu.

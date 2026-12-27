@@ -37,12 +37,13 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.27"
+#define FW_VERSION "0.2.28"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
 #include <web_update.h>
 #include <power_reset.h>
+#include <clock_keep.h>
 #include <wifi_rescue.h>
 #include <wifi_scan.h>
 #include <device_button.h>
@@ -475,13 +476,15 @@ static void publishPlanDiscovery() {
                 base + "/plan_next/state\"" + dev).c_str(), true);
 }
 
+static const char TZ_LOCAL[] = "CET-1CEST,M3.5.0,M10.5.0/3";
 static void timeTick() {
+  xhClockKeep(planClock.last);
   static bool started = false;
   if (started || WiFi.status() != WL_CONNECTED) return;
   started = true;
   static String gw;  // configTime merkt sich nur den Zeiger
   gw = WiFi.gatewayIP().toString();
-  configTime("CET-1CEST,M3.5.0,M10.5.0/3", gw.c_str(), "pool.ntp.org");  // zuerst der Router
+  configTime(TZ_LOCAL, gw.c_str(), "pool.ntp.org");  // zuerst der Router
 }
 
 static void onMessage(char *t, byte *payload, unsigned int length) {
@@ -950,6 +953,7 @@ void setup() {
   loadCfg();
   EEPROM.get(PLAN_OFF, plan);
   xhPlanCheck(plan, CHANNELS);
+  xhClockRestore(TZ_LOCAL, planClock.last);  // läuft nach einem Neustart auch ohne WLAN weiter
   for (uint8_t ch = 0; ch < CHANNELS; ch++) channels[ch] = {};
   for (uint8_t ch = 0; ch < CHANNELS; ch++) webTarget[ch] = -1;
 
