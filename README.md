@@ -44,6 +44,8 @@ The PCA9685 uses address `0x40`, PWM frequency 1 kHz, gamma 2.8 (the same values
 
 **Update check before 0.2.25:** GitHub changed its certificate on 26 December 2026. Older versions report `http -1` since then. Upload the new firmware file once under *Settings → Firmware*, or install the update in Home Assistant.
 
+**Wi-Fi not found again:** if the module has not found its way back to the Wi-Fi for 10 minutes, it restarts by itself, but only while no output is on. It waits while someone is connected to the setup network (from 0.2.27).
+
 ### Web interface
 
 Control of all 16 channels with sliders and on/off switches:
@@ -72,7 +74,7 @@ Below that: dim range, resolution, default transition and behaviour after a rebo
 ### Update the firmware from the command line
 
 ```bash
-curl -F "firmware=@xhdc-0.2.26.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
+curl -F "firmware=@xhdc-0.2.27.bin;type=application/octet-stream" http://dc-dimmer.local/api/update
 ```
 
 Expected response: `{"ok":true}`. The device then reboots.

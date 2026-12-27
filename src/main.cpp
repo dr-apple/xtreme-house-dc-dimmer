@@ -37,12 +37,13 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.26"
+#define FW_VERSION "0.2.27"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
 #include <web_update.h>
 #include <power_reset.h>
+#include <wifi_rescue.h>
 #include <wifi_scan.h>
 #include <device_button.h>
 #include <device_ip.h>
@@ -1064,6 +1065,10 @@ void loop() {
     publishFwState();
   }
 
+  // Kein Weg zurück ins WLAN: neu starten, aber nur solange nichts eingeschaltet ist
+  bool lit = false;
+  for (uint8_t ch = 0; ch < CHANNELS; ch++) lit |= channels[ch].level > 0 || channels[ch].target > 0;
+  if (!restartPending && xhWifiRescue(cfg.ssid[0], !lit)) scheduleRestart();
   if (restartPending && (int32_t)(millis() - restartAt) >= 0) {
     if (cfgDirty) saveCfgNow();
     ESP.restart();
