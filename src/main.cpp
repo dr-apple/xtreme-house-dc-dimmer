@@ -9,6 +9,7 @@
 #include <EEPROM.h>
 #include <ESP8266WiFi.h>
 #include <ESP8266mDNS.h>
+#include <host_name.h>
 #include <Updater.h>
 #include <ESPAsyncTCP.h>
 #include <ESPAsyncWebServer.h>
@@ -37,7 +38,7 @@
 #define SEED_MQTT_PASS ""
 #endif
 
-#define FW_VERSION "0.2.28"
+#define FW_VERSION "0.2.29"
 #define UPD_REPO "dr-apple/xtreme-house-dc-dimmer"
 #define FW_USER_AGENT "dc-dimmer-firmware"
 #include <github_update.h>
@@ -162,7 +163,6 @@ WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
 static char uid[24];
 static char topic[96];
-static bool mdnsOn = false;
 static bool apOn = false;
 static uint32_t wifiLostSince = 0;
 static bool restartPending = false;
@@ -991,7 +991,7 @@ void setup() {
     WiFi.disconnect();
     WiFi.persistent(false);
   }
-  WiFi.hostname("dc-dimmer");
+  xhHostBegin(cfg.name, "dc-dimmer");
   if (cfg.ssid[0]) WiFi.begin(cfg.ssid, cfg.wpass);
 
   mqtt.setBufferSize(1400);
@@ -1008,10 +1008,6 @@ static void wifiTick() {
       WiFi.mode(WIFI_STA);
       apOn = false;
       Serial.println("WLAN verbunden, Setup-Netz aus");
-    }
-    if (!mdnsOn) {
-      mdnsOn = MDNS.begin("dc-dimmer");
-      Serial.printf("WLAN ok, ip=%s\n", WiFi.localIP().toString().c_str());
     }
     return;
   }
@@ -1035,6 +1031,7 @@ void loop() {
 
   xhPowerResetLoop();
   wifiTick();
+  xhHostTick(cfg.name, "dc-dimmer");
   timeTick();
   const bool scanning = xhWifiScanBusy();
   xhWifiScanTick(true);
